@@ -220,6 +220,17 @@
   color: #f87171;
 }
 
+.cinemas-default {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 20px;
+  background: rgba(229, 9, 20, 0.12);
+  color: #ff7b83;
+  font-weight: 600;
+}
+
 .cinemas-actions {
   flex-shrink: 0;
 }
@@ -247,6 +258,10 @@
 
 .cinemas-actions .restart {
   color: #4ade80;
+}
+
+.cinemas-actions .set-default {
+  color: #ff7b83;
 }
 
 .cinemas-success,

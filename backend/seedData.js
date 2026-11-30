@@ -80,6 +80,7 @@ const INITIAL_CINEMAS = [
     district: 'Bình Thạnh',
     distance: '1,2 km',
     city: 'TP. Hồ Chí Minh',
+    isDefault: true,
   },
   {
     name: 'CineNow Vincom Đồng Khởi',

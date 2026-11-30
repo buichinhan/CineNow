@@ -24,13 +24,25 @@ const cinemaSchema = new mongoose.Schema(
       default: 'TP. Hồ Chí Minh',
     },
     status: {
-  type: String,
-  enum: ['ACTIVE', 'INACTIVE'],
-  default: 'ACTIVE',
-},
+      type: String,
+      enum: ['ACTIVE', 'INACTIVE'],
+      default: 'ACTIVE',
+    },
+    isDefault: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,
+  }
+);
+
+cinemaSchema.index(
+  { isDefault: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { isDefault: true },
   }
 );
 

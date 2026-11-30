@@ -2,6 +2,7 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const Cinema = require("../models/Cinema");
+const ScreeningRoom = require("../models/ScreeningRoom");
 const Showtime = require("../models/Showtime");
 const { requireAuth, requireAdmin } = require("../middleware/adminAuth");
 
@@ -129,6 +130,13 @@ router.put("/:id", adminOnly, async (req, res) => {
       });
     }
 
+    if (cinema.isDefault && req.body.status === "INACTIVE") {
+      return res.status(409).json({
+        success: false,
+        message: "Hãy chọn rạp cố định khác trước khi tạm ngừng rạp này.",
+      });
+    }
+
     // Không đổi tên rạp khi đã có suất chiếu liên kết.
     // Showtime đang lưu cả cinemaId và cinemaName.
     const linkedShowtimes = await Showtime.countDocuments({
@@ -162,6 +170,58 @@ router.put("/:id", adminOnly, async (req, res) => {
   }
 });
 
+router.patch("/:id/default", adminOnly, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({
+        success: false,
+        message: "ID rạp không hợp lệ.",
+      });
+    }
+
+    const cinema = await Cinema.findById(req.params.id);
+    if (!cinema) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy rạp.",
+      });
+    }
+
+    if (!isActive(cinema)) {
+      return res.status(409).json({
+        success: false,
+        message: "Chỉ có thể đặt rạp đang hoạt động làm rạp cố định.",
+      });
+    }
+
+    if (cinema.isDefault) {
+      return res.json({
+        success: true,
+        message: `"${cinema.name}" đã là rạp cố định.`,
+        data: cinema,
+      });
+    }
+
+    await Cinema.updateMany(
+      { isDefault: true },
+      { $set: { isDefault: false } }
+    );
+    cinema.isDefault = true;
+    await cinema.save();
+
+    return res.json({
+      success: true,
+      message: `Đã đặt "${cinema.name}" làm rạp cố định.`,
+      data: cinema,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Không thể đặt rạp cố định.",
+    });
+  }
+});
+
 // Ngừng hoạt động / Mở lại
 router.patch("/:id/status", adminOnly, async (req, res) => {
   try {
@@ -178,6 +238,21 @@ router.patch("/:id/status", adminOnly, async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "ID rạp không hợp lệ.",
+      });
+    }
+
+    const currentCinema = await Cinema.findById(req.params.id);
+    if (!currentCinema) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy rạp.",
+      });
+    }
+
+    if (status === "INACTIVE" && currentCinema.isDefault) {
+      return res.status(409).json({
+        success: false,
+        message: "Hãy chọn rạp cố định khác trước khi tạm ngừng rạp này.",
       });
     }
 
@@ -233,6 +308,18 @@ router.delete("/:id", adminOnly, async (req, res) => {
       return res.status(409).json({
         success: false,
         message: "Hãy ngừng hoạt động rạp trước khi xóa.",
+      });
+    }
+
+    const roomCount = await ScreeningRoom.countDocuments({
+      cinemaId: cinema._id,
+    });
+
+    if (roomCount > 0) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Rạp còn phòng chiếu. Hãy xóa các phòng chiếu trước khi xóa rạp.",
       });
     }
 

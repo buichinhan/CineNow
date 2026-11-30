@@ -6,6 +6,7 @@ import {
   Users,
   Film,
   Building2,
+  Monitor,
   CalendarDays,
   Menu,
   Bell,
@@ -24,6 +25,7 @@ import "./App.css";
 import Dashboard from "./pages/Dashboard";
 import Movies from "./pages/Movies";
 import Cinemas from "./pages/Cinemas";
+import Rooms from "./pages/Rooms";
 import Showtimes from "./pages/Showtimes";
 import Login from "./pages/Login";
 import Bookings from "./pages/Bookings";
@@ -60,6 +62,11 @@ const menuItems = [
     id: "cinemas",
     name: "Quản lý rạp",
     icon: Building2,
+  },
+  {
+    id: "rooms",
+    name: "Phòng chiếu & thiết bị",
+    icon: Monitor,
   },
   {
     id: "showtimes",
@@ -212,6 +219,9 @@ function App() {
 
       case "cinemas":
         return <Cinemas />;
+
+      case "rooms":
+        return <Rooms />;
 
       case "showtimes":
         return <Showtimes />;

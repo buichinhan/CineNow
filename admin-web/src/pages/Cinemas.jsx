@@ -12,6 +12,7 @@ import {
   X,
   Save,
   AlertCircle,
+  Star,
 } from "lucide-react";
 
 import {
@@ -19,6 +20,7 @@ import {
   createCinema,
   updateCinema,
   updateCinemaStatus,
+  setDefaultCinema,
 } from "../services/api";
 
 import "./Cinemas.css";
@@ -198,6 +200,22 @@ export default function Cinemas() {
     }
   }
 
+  async function makeDefault(cinema) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+
+    try {
+      await setDefaultCinema(cinema._id);
+      setMessage(`Đã đặt "${cinema.name}" làm rạp cố định.`);
+      await loadCinemas();
+    } catch (err) {
+      setError(err.message || "Không thể đặt rạp cố định.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="cinemas-page">
       <div className="cinemas-heading">
@@ -313,6 +331,12 @@ export default function Cinemas() {
                       ? "Đang hoạt động"
                       : "Tạm ngừng"}
                   </span>
+                  {cinema.isDefault && (
+                    <span className="cinemas-default">
+                      <Star size={13} />
+                      Rạp cố định
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -325,9 +349,25 @@ export default function Cinemas() {
                   Sửa
                 </button>
 
+                {!cinema.isDefault && isActive(cinema) && (
+                  <button
+                    onClick={() => makeDefault(cinema)}
+                    disabled={busy}
+                    className="set-default"
+                  >
+                    <Star size={16} />
+                    Đặt cố định
+                  </button>
+                )}
+
                 <button
                   onClick={() => changeStatus(cinema)}
-                  disabled={busy}
+                  disabled={busy || cinema.isDefault}
+                  title={
+                    cinema.isDefault
+                      ? "Hãy chọn rạp cố định khác trước"
+                      : undefined
+                  }
                   className={
                     isActive(cinema) ? "stop" : "restart"
                   }

@@ -20,6 +20,7 @@ const jwt = require('jsonwebtoken');
 const movieRoutes = require('./routes/movieRoutes');
 const authRoutes = require('./routes/auth');
 const showtimeRoutes = require('./routes/showtimeRoutes');
+const screeningRoomRoutes = require('./routes/screeningRoomRoutes');
 
 // Router từ nhánh main
 const cinemaRoutes = require('./routes/cinemaRoutes');
@@ -166,6 +167,7 @@ app.use('/api/movies', movieRoutes);
 
 app.use('/api/showtimes', showtimeRoutes);
 app.use('/api/cinemas', cinemaRoutes);
+app.use('/api/screening-rooms', screeningRoomRoutes);
 app.use('/api/admin', adminRoutes);
 
 // ====================== VOUCHER & LOYALTY ROUTES ======================

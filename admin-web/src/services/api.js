@@ -313,6 +313,68 @@ export async function updateCinemaStatus(
   );
 }
 
+export async function setDefaultCinema(id) {
+  return request(
+    `/api/cinemas/${encodeURIComponent(id)}/default`,
+    {
+      method: "PATCH",
+    }
+  );
+}
+
+// ==================== SCREENING ROOM MANAGEMENT ====================
+
+export async function getAdminScreeningRooms(cinemaId = "") {
+  const query = cinemaId
+    ? `?cinemaId=${encodeURIComponent(cinemaId)}`
+    : "";
+  const result = await request(
+    `/api/screening-rooms/manage/all${query}`
+  );
+
+  if (!result.success || !Array.isArray(result.data)) {
+    throw new Error("Không thể tải danh sách phòng chiếu.");
+  }
+
+  return result.data;
+}
+
+export async function createAdminScreeningRoom(data) {
+  return request("/api/screening-rooms", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateAdminScreeningRoom(id, data) {
+  return request(
+    `/api/screening-rooms/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }
+  );
+}
+
+export async function updateAdminScreeningRoomStatus(id, status) {
+  return request(
+    `/api/screening-rooms/${encodeURIComponent(id)}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }
+  );
+}
+
+export async function deleteAdminScreeningRoom(id) {
+  return request(
+    `/api/screening-rooms/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    }
+  );
+}
+
 // ==================== BOOKING MANAGEMENT ====================
 
 export async function getAdminBookings(params = {}) {
