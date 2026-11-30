@@ -17,6 +17,7 @@ const {
 } = require('./services/showtimeService');
 
 const { INITIAL_MOVIES, INITIAL_CINEMAS } = require('./seedData');
+const { roomNamePattern } = require('./services/roomNames');
 
 // Giả lập mock memoryStore
 const mockMemoryStore = {
@@ -82,11 +83,19 @@ async function runTests() {
   {
     const validRoom = validateCinemaAndRoomData({
       cinemaName: 'CineNow Landmark 81',
-      room: 'PHÒNG 01',
+      room: 'p01',
       date: '2026-10-16',
       startTime: '09:30',
     });
     assert(validRoom.isValid === true, 'Dữ liệu rạp và phòng hợp lệ');
+    assert(
+      validRoom.normalized.room === 'PHÒNG 01',
+      'Chuẩn hóa bí danh "p01" thành "PHÒNG 01"'
+    );
+    assert(
+      roomNamePattern('PHÒNG 07').test('P07'),
+      'Tra cứu phòng nhận diện tên cũ "P07" của "PHÒNG 07"'
+    );
 
     const emptyRoom = validateCinemaAndRoomData({
       cinemaName: 'CineNow Landmark 81',
@@ -141,6 +150,19 @@ async function runTests() {
       existingShowtimes: existingList,
     });
     assert(conflictOverlap.hasConflict === true, 'Phát hiện xung đột khi giờ chiếu bắt đầu giữa ca trước');
+
+    const aliasConflict = detectShowtimeConflict({
+      cinemaName: 'CineNow Landmark 81',
+      room: 'PHÒNG 01',
+      date: '2026-10-16',
+      startMinutes: timeToMinutes('10:00'),
+      endMinutes: timeToMinutes('12:00'),
+      existingShowtimes: [{ ...baseShowtime, room: 'p01' }],
+    });
+    assert(
+      aliasConflict.hasConflict === true,
+      'Coi "p01" và "PHÒNG 01" là cùng một phòng khi kiểm tra lịch'
+    );
 
     // Case 4.2: Xếp suất mới lúc 08:00 đến 10:00 (chồng lấn đoạn đầu 09:00) -> Phải phát hiện XUNG ĐỘT
     const conflictFront = detectShowtimeConflict({

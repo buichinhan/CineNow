@@ -8,12 +8,17 @@ const screeningRoomSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    roomNumber: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 999,
+    },
     name: {
       type: String,
       required: true,
       trim: true,
-      uppercase: true,
-      maxlength: 60,
+      maxlength: 9,
     },
     capacity: {
       type: Number,
@@ -34,6 +39,10 @@ const screeningRoomSchema = new mongoose.Schema(
       enum: ['ACTIVE', 'INACTIVE'],
       default: 'ACTIVE',
     },
+    disabledSeats: {
+      type: [String],
+      default: [],
+    },
   },
   {
     timestamps: true,
@@ -41,7 +50,7 @@ const screeningRoomSchema = new mongoose.Schema(
 );
 
 screeningRoomSchema.index(
-  { cinemaId: 1, name: 1 },
+  { cinemaId: 1, roomNumber: 1 },
   { unique: true }
 );
 

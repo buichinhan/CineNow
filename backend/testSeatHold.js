@@ -16,6 +16,10 @@ const {
   resetAllHolds,
 } = require('./services/seatHoldService');
 const { INITIAL_SEAT_LAYOUT } = require('./seedData');
+const {
+  createRoomSeatLayout,
+  validateDisabledSeats,
+} = require('./services/roomSeatLayout');
 
 let passedTests = 0;
 let totalTests = 0;
@@ -53,6 +57,50 @@ async function runTests() {
     date: '16.10.2026',
     time: '19:00',
   };
+
+  {
+    const roomLayout = createRoomSeatLayout();
+    const roomSeats = roomLayout.rows.flatMap((row) => row.seats);
+
+    assert(
+      roomSeats.filter((seat) => !seat.isDouble).length === 40 &&
+        roomSeats.filter((seat) => seat.isDouble).length === 4,
+      'Sơ đồ mặc định có 40 ghế đơn và 4 ghế đôi'
+    );
+    assert(
+      validateDisabledSeats(['A1', 'F1-2']) &&
+        !validateDisabledSeats(['UNKNOWN']),
+      'Chỉ cho phép tạm ngừng mã ghế có trong sơ đồ'
+    );
+  }
+
+  {
+    const disabledLayout = createRoomSeatLayout(['A1']);
+
+    const unavailableResult = holdSeats({
+      ...screeningParams,
+      room: 'PHÒNG 98',
+      seats: ['A1'],
+      initialLayout: disabledLayout,
+    });
+
+    assert(
+      unavailableResult.success === false &&
+        unavailableResult.code === 'SEAT_UNAVAILABLE',
+      'Không cho giữ ghế đã tạm ngừng do hỏng'
+    );
+
+    const unavailableSeat = getSeatsWithHoldStatus({
+      ...screeningParams,
+      room: 'PHÒNG 98',
+      initialLayout: disabledLayout,
+    }).seatLayout.rows[0].seats.find((seat) => seat.id === 'A1');
+
+    assert(
+      unavailableSeat.status === 'unavailable',
+      'Sơ đồ trả về trạng thái tạm ngừng cho ghế hỏng'
+    );
+  }
 
   // NHÓM 1: CƠ CHẾ GIỮ GHẾ TẠM THỜI (SEAT HOLD)
   console.log('👉 NHÓM 1: Cơ chế Giữ ghế tạm thời (Seat Hold)');

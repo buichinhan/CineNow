@@ -32,6 +32,10 @@ const cinemaSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    roomSetupCompleted: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

@@ -7,6 +7,7 @@ const crypto = require('crypto');
 
 const Movie = require('./models/Movie');
 const Cinema = require('./models/Cinema');
+const ScreeningRoom = require('./models/ScreeningRoom');
 
 const Booking = require('./models/Booking');
 const SeatReservation = require('./models/SeatReservation');
@@ -32,6 +33,8 @@ const loyaltyRoutes = require('./routes/loyaltyRoutes');
 const sepayPaymentRoutes = require('./routes/sepayPayments');
 const { persistBookingData } = require('./services/bookingPersistence');
 const { buildSePayQrUrl } = require('./services/sepayPaymentService');
+const { roomNamePattern } = require('./services/roomNames');
+const { createRoomSeatLayout } = require('./services/roomSeatLayout');
 
 const {
   INITIAL_MOVIES,
@@ -292,6 +295,36 @@ async function getBookedSeatsForScreening({ cinemaName, room, date, time }) {
   return [...bookedSeats];
 }
 
+async function getInitialSeatLayoutForRoom(cinemaName, room) {
+  if (mongoose.connection.readyState !== 1) {
+    return INITIAL_SEAT_LAYOUT;
+  }
+
+  const escapedCinemaName = String(cinemaName || '')
+    .trim()
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const cinema = await Cinema.findOne({
+    name: new RegExp(`^${escapedCinemaName}$`, 'i'),
+  })
+    .select('_id')
+    .lean();
+
+  if (!cinema) {
+    return INITIAL_SEAT_LAYOUT;
+  }
+
+  const screeningRoom = await ScreeningRoom.findOne({
+    cinemaId: cinema._id,
+    name: roomNamePattern(room),
+  })
+    .select('disabledSeats')
+    .lean();
+
+  return screeningRoom
+    ? createRoomSeatLayout(screeningRoom.disabledSeats)
+    : INITIAL_SEAT_LAYOUT;
+}
+
 
 /**
  * 1. GET /api/seats
@@ -314,13 +347,17 @@ app.get('/api/seats', async (req, res) => {
       time,
     });
 
+    const initialLayout = await getInitialSeatLayoutForRoom(
+      cinemaName,
+      room
+    );
     const data = getSeatsWithHoldStatus({
       cinemaName,
       room,
       date,
       time,
       holdToken,
-      initialLayout: INITIAL_SEAT_LAYOUT,
+      initialLayout,
       bookedSeatsList,
     });
 
@@ -361,6 +398,10 @@ app.post('/api/seats/hold', async (req, res) => {
       time,
     });
 
+    const initialLayout = await getInitialSeatLayoutForRoom(
+      cinemaName,
+      room
+    );
     const result = holdSeats({
       cinemaName,
       room,
@@ -370,7 +411,7 @@ app.post('/api/seats/hold', async (req, res) => {
       holdToken,
       userId,
       durationSeconds,
-      initialLayout: INITIAL_SEAT_LAYOUT,
+      initialLayout,
       bookedSeatsList,
     });
 
@@ -404,6 +445,10 @@ app.post('/api/seats/release', async (req, res) => {
       holdToken,
     } = req.body;
 
+    const initialLayout = await getInitialSeatLayoutForRoom(
+      cinemaName,
+      room
+    );
     const result = releaseSeats({
       cinemaName,
       room,
@@ -411,6 +456,7 @@ app.post('/api/seats/release', async (req, res) => {
       time,
       seats,
       holdToken,
+      initialLayout,
     });
 
     return res.status(200).json(result);
@@ -698,6 +744,10 @@ app.post('/api/bookings', async (req, res) => {
       date,
       time,
     });
+    const bookingSeatLayout = await getInitialSeatLayoutForRoom(
+      cinemaName,
+      room
+    );
 
     const bookedSeatSet = new Set(
       alreadyBookedSeats.map((seat) =>
@@ -725,13 +775,14 @@ app.post('/api/bookings', async (req, res) => {
 // Tao bang gia ghe tu du lieu server
 const seatPriceMap = new Map();
 
-for (const row of INITIAL_SEAT_LAYOUT.rows) {
+for (const row of bookingSeatLayout.rows) {
   for (const seat of row.seats) {
     seatPriceMap.set(
       String(seat.id).toUpperCase(),
       {
         price: Number(row.price),
         status: seat.status,
+        isEnabled: seat.isEnabled !== false,
       }
     );
   }
@@ -754,6 +805,13 @@ for (const seatId of normalizedSeats) {
     return res.status(409).json({
       success: false,
       message: `Ghe ${seatId} khong kha dung.`,
+    });
+  }
+
+  if (seatInfo.isEnabled === false || seatInfo.status === 'unavailable') {
+    return res.status(409).json({
+      success: false,
+      message: `Ghe ${seatId} dang tam ngung de sua chua.`,
     });
   }
 
@@ -1579,7 +1637,10 @@ if (!restoredUserVoucher) {
         date: cancelledBooking.date,
         time: cancelledBooking.time,
         seats: cancelledBooking.seats,
-        initialLayout: INITIAL_SEAT_LAYOUT,
+        initialLayout: await getInitialSeatLayoutForRoom(
+          cancelledBooking.cinemaName,
+          cancelledBooking.room
+        ),
       });
     } catch (error) {
       console.warn('Không thể đồng bộ trạng thái ghế RAM:', error.message);

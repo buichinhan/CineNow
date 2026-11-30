@@ -4,9 +4,20 @@ const Cinema = require('../models/Cinema');
 const ScreeningRoom = require('../models/ScreeningRoom');
 const Showtime = require('../models/Showtime');
 const { requireAuth, requireAdmin } = require('../middleware/adminAuth');
+const { roomNamePattern } = require('../services/roomNames');
+const {
+  normalizeDisabledSeats,
+  validateDisabledSeats,
+} = require('../services/roomSeatLayout');
 
 const router = express.Router();
 const adminOnly = [requireAuth, requireAdmin];
+const INITIAL_ROOM_COUNT = 8;
+const MAX_ROOM_NUMBER = 999;
+
+function formatRoomName(roomNumber) {
+  return `PHÒNG ${String(roomNumber).padStart(2, '0')}`;
+}
 
 function normalizeList(value) {
   if (!Array.isArray(value)) {
@@ -29,16 +40,19 @@ function normalizeList(value) {
 function validateRoom(body) {
   const errors = [];
   const capacity = Number(body.capacity);
+  const roomNumber = Number(body.roomNumber);
   const formats = normalizeList(body.formats);
 
   if (!mongoose.isValidObjectId(body.cinemaId)) {
     errors.push('Vui lòng chọn rạp hợp lệ.');
   }
 
-  if (!String(body.name || '').trim()) {
-    errors.push('Tên phòng chiếu không được để trống.');
-  } else if (String(body.name).trim().length > 60) {
-    errors.push('Tên phòng chiếu không được dài quá 60 ký tự.');
+  if (
+    !Number.isSafeInteger(roomNumber) ||
+    roomNumber < 1 ||
+    roomNumber > MAX_ROOM_NUMBER
+  ) {
+    errors.push(`Số phòng phải từ 1 đến ${MAX_ROOM_NUMBER}.`);
   }
 
   if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 1000) {
@@ -47,6 +61,13 @@ function validateRoom(body) {
 
   if (!Array.isArray(body.formats) || formats.length === 0) {
     errors.push('Vui lòng nhập ít nhất một định dạng hỗ trợ.');
+  }
+
+  if (
+    body.disabledSeats !== undefined &&
+    !validateDisabledSeats(body.disabledSeats)
+  ) {
+    errors.push('Danh sách ghế tạm ngừng không hợp lệ.');
   }
 
   for (const listName of ['formats', 'equipment']) {
@@ -75,30 +96,31 @@ function validateRoom(body) {
   return errors;
 }
 
-function roomData(body) {
+function roomData(body, existingDisabledSeats = []) {
+  const roomNumber = Number(body.roomNumber);
   return {
     cinemaId: body.cinemaId,
-    name: String(body.name).trim().toLocaleUpperCase('vi'),
+    roomNumber,
+    name: formatRoomName(roomNumber),
     capacity: Number(body.capacity),
     formats: normalizeList(body.formats),
     equipment: normalizeList(body.equipment),
     status: body.status || 'ACTIVE',
+    disabledSeats: body.disabledSeats === undefined
+      ? existingDisabledSeats
+      : normalizeDisabledSeats(body.disabledSeats),
   };
 }
 
 function duplicateRoomError(error) {
   return error.code === 11000
-    ? 'Rạp đã có phòng chiếu cùng tên.'
+    ? 'Số phòng này đã được sử dụng tại rạp.'
     : null;
-}
-
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 async function countLinkedShowtimes(room, cinema) {
   return Showtime.countDocuments({
-    room: { $regex: `^${escapeRegex(room.name)}$`, $options: 'i' },
+    room: roomNamePattern(room.name),
     $or: [
       { cinemaId: room.cinemaId },
       { cinemaName: cinema.name },
@@ -122,7 +144,7 @@ router.get('/manage/all', adminOnly, async (req, res) => {
 
     const rooms = await ScreeningRoom.find(query)
       .populate('cinemaId', 'name address')
-      .sort({ createdAt: -1 })
+      .sort({ roomNumber: 1 })
       .lean();
 
     return res.json({ success: true, data: rooms });
@@ -130,6 +152,73 @@ router.get('/manage/all', adminOnly, async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Không thể tải danh sách phòng chiếu.',
+    });
+  }
+});
+
+router.post('/initialize-default', adminOnly, async (req, res) => {
+  try {
+    const cinema = await Cinema.findOne({
+      isDefault: true,
+      status: { $ne: 'INACTIVE' },
+    });
+
+    if (!cinema) {
+      return res.status(409).json({
+        success: false,
+        message: 'Hãy chọn rạp cố định trước khi khởi tạo phòng.',
+      });
+    }
+
+    if (!cinema.roomSetupCompleted) {
+      for (let roomNumber = 1; roomNumber <= INITIAL_ROOM_COUNT; roomNumber += 1) {
+        const room = roomData({
+          cinemaId: cinema._id,
+          roomNumber,
+          capacity: 48,
+          formats: ['2D PHỤ ĐỀ'],
+          equipment: [],
+          status: 'ACTIVE',
+          disabledSeats: [],
+        });
+
+        try {
+          await ScreeningRoom.findOneAndUpdate(
+            { cinemaId: cinema._id, roomNumber },
+            { $setOnInsert: room },
+            {
+              upsert: true,
+              new: true,
+              runValidators: true,
+              setDefaultsOnInsert: true,
+            }
+          );
+        } catch (error) {
+          if (error.code !== 11000) {
+            throw error;
+          }
+        }
+      }
+
+      cinema.roomSetupCompleted = true;
+      await cinema.save();
+    }
+
+    const rooms = await ScreeningRoom.find({ cinemaId: cinema._id })
+      .populate('cinemaId', 'name address')
+      .sort({ roomNumber: 1 })
+      .lean();
+
+    return res.json({
+      success: true,
+      message: 'Đã khởi tạo các phòng mặc định.',
+      data: rooms,
+    });
+  } catch (error) {
+    console.error('Không thể khởi tạo phòng mặc định:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Không thể khởi tạo phòng mặc định.',
     });
   }
 });
@@ -202,10 +291,10 @@ router.put('/:id', adminOnly, async (req, res) => {
       });
     }
 
-    const nextData = roomData(req.body);
+    const nextData = roomData(req.body, room.disabledSeats);
     const roomIdentityChanged =
       String(room.cinemaId) !== String(nextData.cinemaId) ||
-      room.name !== nextData.name;
+      room.roomNumber !== nextData.roomNumber;
 
     if (roomIdentityChanged) {
       const currentCinema = await Cinema.findById(room.cinemaId);
@@ -220,7 +309,7 @@ router.put('/:id', adminOnly, async (req, res) => {
       if (linkedShowtimes > 0) {
         return res.status(409).json({
           success: false,
-          message: 'Phòng đã có suất chiếu. Không thể đổi rạp hoặc tên phòng.',
+          message: 'Phòng đã có suất chiếu. Không thể đổi rạp hoặc số phòng.',
         });
       }
     }

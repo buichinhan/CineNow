@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const {
   requireAuth,
@@ -8,6 +9,8 @@ const Showtime = require('../models/Showtime');
 const Movie = require('../models/Movie');
 const Cinema = require('../models/Cinema');
 const Booking = require('../models/Booking');
+const ScreeningRoom = require('../models/ScreeningRoom');
+const { normalizeRoomName, roomNamePattern } = require('../services/roomNames');
 const {
   DEFAULT_BUFFER_MINUTES,
   timeToMinutes,
@@ -43,7 +46,7 @@ async function getExistingShowtimes({ date, cinemaName, room, isMongoConnected }
     const query = { status: { $ne: 'cancelled' } };
     if (date) query.date = date;
     if (cinemaName) query.cinemaName = new RegExp(`^${cinemaName.trim()}$`, 'i');
-    if (room) query.room = new RegExp(`^${room.trim()}$`, 'i');
+    if (room) query.room = roomNamePattern(room);
     return await Showtime.find(query).lean();
   }
   return inMemoryShowtimes.filter((s) => s.status !== 'cancelled');
@@ -198,6 +201,46 @@ router.post('/', requireAuth, requireAdmin, async (req, res) => {
 
     const movie = movieValidation.movie;
     const norm = roomValidation.normalized;
+
+    if (isMongo) {
+      if (!mongoose.isValidObjectId(cinemaId)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Vui lòng chọn rạp và phòng đã đăng ký.',
+        });
+      }
+
+      const cinema = await Cinema.findById(cinemaId).select('name');
+      if (
+        !cinema ||
+        cinema.name.toLocaleLowerCase('vi') !==
+          norm.cinemaName.toLocaleLowerCase('vi')
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Rạp đã chọn không khớp với phòng chiếu.',
+        });
+      }
+
+      const registeredRoom = await ScreeningRoom.findOne({
+        cinemaId,
+        name: norm.room,
+      });
+
+      if (!registeredRoom || registeredRoom.status !== 'ACTIVE') {
+        return res.status(409).json({
+          success: false,
+          message: 'Phòng không hoạt động hoặc chưa được đăng ký tại rạp này.',
+        });
+      }
+
+      if (!registeredRoom.formats.includes(String(format).trim())) {
+        return res.status(400).json({
+          success: false,
+          message: 'Định dạng không được hỗ trợ tại phòng đã chọn.',
+        });
+      }
+    }
 
     // Bước 3: Tính toán giờ kết thúc dựa trên thời lượng phim + thời gian đệm
     const timeCalc = calculateEndTime(norm.startTime, movie.durationMinutes, bufferMinutes);
@@ -541,6 +584,7 @@ router.put('/:id', requireAuth, requireAdmin, async (req, res) => {
     const { id } = req.params;
     const {
       movieId,
+      cinemaId,
       cinemaName,
       room,
       format,
@@ -628,13 +672,78 @@ if (hasBookings) {
 
     const movie = movieValidation.movie;
     const norm = roomValidation.normalized;
+    const targetCinemaId = cinemaId || currentShowtime.cinemaId;
+    const unchangedRoomIdentity =
+      String(targetCinemaId || '') ===
+        String(currentShowtime.cinemaId || '') &&
+      normalizeRoomName(norm.room) ===
+        normalizeRoomName(currentShowtime.room);
+
+    if (isMongo) {
+      if (!mongoose.isValidObjectId(targetCinemaId)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Vui lòng chọn rạp và phòng đã đăng ký.',
+        });
+      }
+
+      const cinema = await Cinema.findById(targetCinemaId).select('name');
+      if (
+        !cinema ||
+        cinema.name.toLocaleLowerCase('vi') !==
+          norm.cinemaName.toLocaleLowerCase('vi')
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Rạp đã chọn không khớp với phòng chiếu.',
+        });
+      }
+
+      const registeredRoom = await ScreeningRoom.findOne({
+        cinemaId: targetCinemaId,
+        name: norm.room,
+      });
+
+      if (!registeredRoom && !unchangedRoomIdentity) {
+        return res.status(409).json({
+          success: false,
+          message: 'Phòng không hoạt động hoặc chưa được đăng ký tại rạp này.',
+        });
+      }
+
+      if (
+        registeredRoom &&
+        registeredRoom.status !== 'ACTIVE' &&
+        !unchangedRoomIdentity
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: 'Không thể chuyển suất chiếu sang phòng đã tạm ngừng.',
+        });
+      }
+
+      const targetFormat = format || currentShowtime.format;
+      if (
+        registeredRoom &&
+        !registeredRoom.formats.includes(String(targetFormat).trim()) &&
+        targetFormat !== currentShowtime.format
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Định dạng không được hỗ trợ tại phòng đã chọn.',
+        });
+      }
+    }
+
     const timeCalc = calculateEndTime(norm.startTime, movie.durationMinutes, bufferMinutes);
 
     // 3. Kiểm tra xung đột (loại trừ chính showtime đang sửa)
     const existingShowtimes = await getExistingShowtimes({
       date: norm.date,
       cinemaName: norm.cinemaName,
-      room: norm.room,
+      room: unchangedRoomIdentity
+        ? currentShowtime.room
+        : norm.room,
       isMongoConnected: isMongo,
     });
 
@@ -674,8 +783,11 @@ if (hasBookings) {
     const updatedFields = {
       movieId: movie.id,
       movieTitle: movie.title,
+      cinemaId: targetCinemaId || null,
       cinemaName: norm.cinemaName,
-      room: norm.room,
+      room: unchangedRoomIdentity
+        ? currentShowtime.room
+        : norm.room,
       date: norm.date,
       startTime: norm.startTime,
       endTime: timeCalc.endTime,

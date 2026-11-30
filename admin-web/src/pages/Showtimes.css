@@ -543,6 +543,13 @@
   font-weight: 500;
 }
 
+.st-room-help {
+  color: #999;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
 .st-modal input,
 .st-modal select {
   width: 100%;

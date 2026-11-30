@@ -116,7 +116,7 @@ export default function SeatSelectionScreen({
   const handleToggleSeat = (seat) => {
     if (
       !seat?.id ||
-      seat.status === 'booked'
+      seat.status !== 'available'
     ) {
       return;
     }
@@ -141,7 +141,7 @@ export default function SeatSelectionScreen({
       (row.seats || []).forEach((seat) => {
         if (
           selectedSeats.includes(seat.id) &&
-          seat.status !== 'booked'
+          seat.status === 'available'
         ) {
           total += Number(row.price || 0);
         }
@@ -187,7 +187,7 @@ export default function SeatSelectionScreen({
 
     seatLayout.rows.forEach((row) => {
       (row.seats || []).forEach((seat) => {
-        if (seat.status !== 'booked') {
+        if (seat.status === 'available') {
           availableSeats.add(seat.id);
         }
       });
@@ -247,6 +247,14 @@ export default function SeatSelectionScreen({
   const getSeatColor = (seat, row, isSelected) => {
     if (seat.status === 'booked') {
       return '#18181B';
+    }
+
+    if (seat.status === 'unavailable') {
+      return '#52525B';
+    }
+
+    if (seat.status === 'holding') {
+      return '#F59E0B';
     }
 
     if (isSelected) {
@@ -401,11 +409,11 @@ export default function SeatSelectionScreen({
 
                   <View style={styles.seatsRow}>
                     {(row.seats || []).map((seat) => {
-                      const isBooked =
-                        seat.status === 'booked';
+                      const isUnavailable =
+                        seat.status !== 'available';
 
                       const isSelected =
-                        !isBooked &&
+                        !isUnavailable &&
                         selectedSeats.includes(seat.id);
 
                       const bgColor = getSeatColor(
@@ -426,7 +434,7 @@ export default function SeatSelectionScreen({
                               isSelected &&
                                 styles.seatBorderSelected,
                             ]}
-                            disabled={isBooked}
+                            disabled={isUnavailable}
                             onPress={() =>
                               handleToggleSeat(seat)
                             }
@@ -456,7 +464,7 @@ export default function SeatSelectionScreen({
                             isSelected &&
                               styles.seatBorderSelected,
                           ]}
-                          disabled={isBooked}
+                          disabled={isUnavailable}
                           onPress={() =>
                             handleToggleSeat(seat)
                           }
@@ -495,6 +503,10 @@ export default function SeatSelectionScreen({
             {
               label: 'Đã đặt',
               color: '#18181B',
+            },
+            {
+              label: 'Tạm ngừng',
+              color: '#52525B',
             },
             {
               label: 'Đang chọn',

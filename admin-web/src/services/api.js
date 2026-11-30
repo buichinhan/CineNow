@@ -60,10 +60,12 @@ async function request(endpoint, options = {}, token) {
     .catch(() => null);
 
   if (!response.ok) {
-    throw new Error(
+    const error = new Error(
       result?.message ||
         `Yêu cầu thất bại (${response.status})`
     );
+    error.status = response.status;
+    throw error;
   }
 
   return result;
@@ -343,6 +345,12 @@ export async function createAdminScreeningRoom(data) {
   return request("/api/screening-rooms", {
     method: "POST",
     body: JSON.stringify(data),
+  });
+}
+
+export async function initializeDefaultScreeningRooms() {
+  return request("/api/screening-rooms/initialize-default", {
+    method: "POST",
   });
 }
 
