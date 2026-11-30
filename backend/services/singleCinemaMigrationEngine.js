@@ -1,0 +1,215 @@
+"use strict";
+
+const {
+    POLICY,
+    assertRehearsalDatabase
+} = require("./singleCinemaMigrationPolicy");
+
+async function executeRehearsalMigration({
+    client,
+    databaseName,
+    targetData
+}) {
+    assertRehearsalDatabase(databaseName);
+
+    if (
+        databaseName === POLICY.productionDatabase ||
+        databaseName === POLICY.sourceDatabase
+    ) {
+        throw new Error("PROTECTED_DATABASE");
+    }
+
+    if (!client || !targetData) {
+        throw new Error("INVALID_MIGRATION_INPUT");
+    }
+
+    const db = client.db(databaseName);
+
+    const required = ["cinemas", "rooms", "seats"];
+
+    for (const name of required) {
+        if (
+            !Array.isArray(targetData[name]) ||
+            targetData[name].length === 0
+        ) {
+            throw new Error(
+                "INVALID_TARGET_DATA: " + name
+            );
+        }
+    }
+
+    if (
+        targetData.cinemas.length !== 1 ||
+        targetData.cinemas[0].isPrimary !== true ||
+        String(targetData.cinemas[0]._id) !==
+            POLICY.primaryCinemaId
+    ) {
+        throw new Error("INVALID_PRIMARY_CINEMA");
+    }
+
+    const names = new Set(
+        (await db.listCollections().toArray())
+            .map(x => x.name)
+    );
+
+    for (const name of [
+        ...required,
+        ...Object.keys(POLICY.archiveBeforeReset),
+        ...Object.values(POLICY.archiveBeforeReset)
+    ]) {
+        if (!names.has(name)) {
+            throw new Error(
+                "REHEARSAL_COLLECTION_MISSING: " + name
+            );
+        }
+    }
+
+    const session = client.startSession();
+
+    try {
+        return await session.withTransaction(
+            async () => {
+                const result = {
+                    database: databaseName,
+                    archived: {},
+                    replaced: {}
+                };
+
+                for (const [source, archive] of
+                    Object.entries(
+                        POLICY.archiveBeforeReset
+                    )
+                ) {
+                    const sourceCollection =
+                        db.collection(source);
+
+                    const archiveCollection =
+                        db.collection(archive);
+
+                    const existingArchive =
+                        await archiveCollection.countDocuments(
+                            {},
+                            { session }
+                        );
+
+                    if (existingArchive !== 0) {
+                        throw new Error(
+                            "ARCHIVE_NOT_EMPTY: " + archive
+                        );
+                    }
+
+                    const documents =
+                        await sourceCollection.find(
+                            {},
+                            { session }
+                        ).limit(10001).toArray();
+
+                    if (documents.length > 10000) {
+                        throw new Error(
+                            "MIGRATION_LIMIT_EXCEEDED"
+                        );
+                    }
+
+                    if (documents.length > 0) {
+                        const inserted =
+                            await archiveCollection.insertMany(
+                                documents,
+                                { session, ordered: true }
+                            );
+
+                        if (
+                            inserted.insertedCount !==
+                            documents.length
+                        ) {
+                            throw new Error(
+                                "ARCHIVE_COUNT_MISMATCH"
+                            );
+                        }
+                    }
+
+                    const deleted =
+                        await sourceCollection.deleteMany(
+                            {},
+                            { session }
+                        );
+
+                    if (
+                        deleted.deletedCount !==
+                        documents.length
+                    ) {
+                        throw new Error(
+                            "SOURCE_COUNT_MISMATCH"
+                        );
+                    }
+
+                    result.archived[source] =
+                        documents.length;
+                }
+
+                // Remove child collections first.
+                for (const name of [
+                    "seats",
+                    "rooms",
+                    "cinemas"
+                ]) {
+                    await db.collection(name).deleteMany(
+                        {},
+                        { session }
+                    );
+                }
+
+                // Insert parent collections first.
+                for (const name of required) {
+                    const inserted =
+                        await db.collection(name).insertMany(
+                            targetData[name],
+                            { session, ordered: true }
+                        );
+
+                    if (
+                        inserted.insertedCount !==
+                        targetData[name].length
+                    ) {
+                        throw new Error(
+                            "TARGET_COUNT_MISMATCH: " + name
+                        );
+                    }
+
+                    result.replaced[name] =
+                        inserted.insertedCount;
+                }
+
+                for (const name of required) {
+                    const count =
+                        await db.collection(name)
+                            .countDocuments({}, { session });
+
+                    if (
+                        count !== targetData[name].length
+                    ) {
+                        throw new Error(
+                            "FINAL_COUNT_MISMATCH: " + name
+                        );
+                    }
+                }
+
+                return result;
+            },
+            {
+                readConcern: {
+                    level: "snapshot"
+                },
+                writeConcern: {
+                    w: "majority"
+                },
+                readPreference: "primary"
+            }
+        );
+    } finally {
+        await session.endSession();
+    }
+}
+
+module.exports = {
+    executeRehearsalMigration
+};

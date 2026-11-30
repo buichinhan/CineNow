@@ -8,6 +8,39 @@ const { requireAuth, requireAdmin } = require("../middleware/adminAuth");
 const router = express.Router();
 const adminOnly = [requireAuth, requireAdmin];
 
+router.use(require("./primaryCinemaRoutes"));
+router.use(require("./primaryRoomRoutes"));
+
+async function requireLegacyCinemaWrites(req, res, next) {
+  try {
+    const primaryExists = await Cinema.exists({
+      isPrimary: true,
+    });
+
+    if (primaryExists) {
+      return res.status(409).json({
+        success: false,
+        code: "LEGACY_CINEMA_WRITE_DISABLED",
+        message: "Cinema management is restricted to the primary cinema API.",
+      });
+    }
+
+    return next();
+  } catch (error) {
+    console.error(
+      "[legacy-cinema-write-guard]",
+      error.name
+    );
+
+    return res.status(503).json({
+      success: false,
+      code: "CINEMA_STATE_UNAVAILABLE",
+      message: "Unable to verify cinema configuration.",
+    });
+  }
+}
+
+
 const isActive = (cinema) => cinema.status !== "INACTIVE";
 
 function validateCinema(body) {
@@ -75,7 +108,7 @@ router.get("/manage/all", adminOnly, async (req, res) => {
 });
 
 // Thêm rạp
-router.post("/", adminOnly, async (req, res) => {
+router.post("/", adminOnly, requireLegacyCinemaWrites, async (req, res) => {
   try {
     const errors = validateCinema(req.body);
 
@@ -102,7 +135,7 @@ router.post("/", adminOnly, async (req, res) => {
 });
 
 // Chỉnh sửa rạp
-router.put("/:id", adminOnly, async (req, res) => {
+router.put("/:id", adminOnly, requireLegacyCinemaWrites, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({
@@ -163,7 +196,7 @@ router.put("/:id", adminOnly, async (req, res) => {
 });
 
 // Ngừng hoạt động / Mở lại
-router.patch("/:id/status", adminOnly, async (req, res) => {
+router.patch("/:id/status", adminOnly, requireLegacyCinemaWrites, async (req, res) => {
   try {
     const { status } = req.body;
 
@@ -211,7 +244,7 @@ router.patch("/:id/status", adminOnly, async (req, res) => {
 });
 
 // Xóa rạp: chỉ cho phép khi không còn suất chiếu liên kết.
-router.delete("/:id", adminOnly, async (req, res) => {
+router.delete("/:id", adminOnly, requireLegacyCinemaWrites, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({

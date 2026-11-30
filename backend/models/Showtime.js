@@ -29,6 +29,11 @@ const showtimeSchema = new mongoose.Schema(
       type: String,
       default: '1,2 km',
     },
+    // Stable room identity. Optional for legacy showtimes.
+    roomId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Room',
+    },
     room: {
       type: String,
       required: true,

@@ -7,6 +7,19 @@ const Voucher = require('../models/Voucher');
 const UserVoucher = require('../models/UserVoucher');
 const { getScreeningKey } = require('./seatHoldService');
 
+async function ensureLoyaltyFields(userId, session) {
+  await User.updateOne(
+    { _id: userId, loyaltyPoints: { $exists: false } },
+    { $set: { loyaltyPoints: 120 } },
+    { session, runValidators: true }
+  );
+
+  await User.updateOne(
+    { _id: userId, loyaltyPointsDebt: { $exists: false } },
+    { $set: { loyaltyPointsDebt: 0 } },
+    { session, runValidators: true }
+  );
+}
 async function persistBookingData(bookingData, session) {
   const bookingId = bookingData._id || new mongoose.Types.ObjectId();
   const {
@@ -17,10 +30,28 @@ async function persistBookingData(bookingData, session) {
     date,
     time,
     seats,
-    pointsUsed,
-    pointsEarned,
+    pointsUsed: rawPointsUsed,
+    pointsEarned: rawPointsEarned,
     voucherId,
   } = bookingData;
+  const pointsUsed =
+    rawPointsUsed === undefined ? 0 : rawPointsUsed;
+
+  const pointsEarned =
+    rawPointsEarned === undefined ? 0 : rawPointsEarned;
+
+  if (
+    !Number.isSafeInteger(pointsUsed) ||
+    pointsUsed < 0 ||
+    !Number.isSafeInteger(pointsEarned) ||
+    pointsEarned < 0
+  ) {
+    throw new Error('Dữ liệu điểm thưởng không hợp lệ.');
+  }
+
+  if (pointsUsed > 0 || pointsEarned > 0) {
+    await ensureLoyaltyFields(userId, session);
+  }
   const normalizedSeats = seats.map((seat) =>
     String(seat).trim().toUpperCase()
   );

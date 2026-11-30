@@ -3,6 +3,11 @@ const mongoose = require('mongoose');
 
 const seatReservationSchema = new mongoose.Schema(
   {
+    // Stable screening identity for the upcoming migration.
+    showtimeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Showtime',
+    },
     screeningKey: {
       type: String,
       required: true,

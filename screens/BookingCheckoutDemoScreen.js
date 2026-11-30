@@ -400,6 +400,9 @@ export default function BookingCheckoutDemoScreen({
         voucherCode: appliedVoucher ? appliedVoucher.code : undefined,
         pointsToUse: pointsToUse > 0 ? pointsToUse : 0,
         paymentMethod: 'SePay QR',
+        showtimeId: bookingData?.showtimeId ?? undefined,
+        cinemaId: bookingData?.cinemaId ?? undefined,
+        roomId: bookingData?.roomId ?? undefined,
         holdToken: bookingData?.holdToken,
       };
 
@@ -410,7 +413,38 @@ if (!token) {
   );
   return;
 }
-      const res = await fetch(`${API_BASE_URL}/bookings`, {
+      if (bookingData?.dynamicSeatLayout === true) {
+        const validId = value =>
+          typeof value === 'string' &&
+          /^[a-f0-9]{24}$/i.test(value);
+
+        if (
+          !validId(bookingData.showtimeId) ||
+          !validId(bookingData.cinemaId) ||
+          !validId(bookingData.roomId)
+        ) {
+          Alert.alert(
+            'Thong bao',
+            'Thong tin suat chieu khong hop le. Vui long chon lai.'
+          );
+          return;
+        }
+
+        if (
+          typeof bookingData.holdToken !== 'string' ||
+          !/^hold_[a-f0-9-]{36}$/i.test(bookingData.holdToken) ||
+          !Number.isSafeInteger(bookingData.holdExpiresAt) ||
+          bookingData.holdExpiresAt <= Date.now()
+        ) {
+          Alert.alert(
+            'Het thoi gian giu ghe',
+            'Vui long quay lai chon ghe.'
+          );
+          return;
+        }
+      }
+
+const res = await fetch(`${API_BASE_URL}/bookings`, {
         method: 'POST',
         headers: {
         'Content-Type': 'application/json',

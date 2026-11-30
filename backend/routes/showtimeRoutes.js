@@ -9,6 +9,127 @@ const Movie = require('../models/Movie');
 const Cinema = require('../models/Cinema');
 const Booking = require('../models/Booking');
 const {
+  prepareShowtimeSchedule,
+  sendSchedulingError
+} = require('../services/showtimeSchedulingService');
+
+const {
+  parseObjectId, resolveCinemaAndRoom
+} = require('../services/screeningIdentityService');
+const {
+  requireScreeningIdentity,
+} = require('../middleware/screeningIdentity');
+
+const {
+  withRoomSchedulingTransaction,
+  RoomSchedulingTransactionError
+} = require('../services/roomSchedulingTransaction');
+
+class SchedulingResponseError extends Error {
+  constructor(status, body) {
+    super(body.message);
+    this.name = 'SchedulingResponseError';
+    this.status = status;
+    this.body = body;
+  }
+}
+
+function rejectSchedule(status, body) {
+  throw new SchedulingResponseError(status, body);
+}
+
+function roomTarget(doc, requireActive = false) {
+  if (!doc) {
+    rejectSchedule(404, {
+      success: false,
+      code: 'SHOWTIME_NOT_FOUND',
+      message: 'Showtime does not exist.'
+    });
+  }
+
+  if (!doc.cinemaId || !doc.roomId) {
+    rejectSchedule(409, {
+      success: false,
+      code: 'LEGACY_IDENTITY_REQUIRED',
+      message: 'Showtime requires verified room identity.'
+    });
+  }
+
+  return {
+    cinemaId: String(doc.cinemaId),
+    roomId: String(doc.roomId),
+    requireActive
+  };
+}
+
+function assertSourceRoom(doc, source) {
+  const actual = roomTarget(doc);
+
+  if (
+    actual.roomId !== source.roomId ||
+    actual.cinemaId !== source.cinemaId
+  ) {
+    rejectSchedule(409, {
+      success: false,
+      code: 'SHOWTIME_ROOM_CHANGED',
+      message: 'Showtime room changed. Reload and retry.'
+    });
+  }
+}
+
+async function transactionalIdentity(target, session) {
+  const value = await resolveCinemaAndRoom(
+    target,
+    { session }
+  );
+
+  return {
+    ...value,
+    cinemaId: String(value.cinemaId),
+    roomId: String(value.roomId)
+  };
+}
+
+function sendTransactionError(res, error) {
+  if (error instanceof SchedulingResponseError) {
+    return res.status(error.status).json(error.body);
+  }
+
+  if (error instanceof RoomSchedulingTransactionError) {
+    return res.status(error.statusCode).json({
+      success: false,
+      code: error.code,
+      message: error.message
+    });
+  }
+
+  if (sendSchedulingError(res, error)) {
+    return;
+  }
+
+  console.error(
+    'Scheduling transaction failed:',
+    error.name
+  );
+
+  return res.status(503).json({
+    success: false,
+    code: 'SCHEDULING_TRANSACTION_FAILED',
+    message: 'Unable to complete scheduling operation.'
+  });
+}
+
+const SINGLE_CINEMA_SHOWTIME_WRITES =
+  process.env.SINGLE_CINEMA_SHOWTIME_WRITES === 'true';
+
+function enforceScreeningIdentity(req, res, next) {
+  if (!SINGLE_CINEMA_SHOWTIME_WRITES) {
+    return next();
+  }
+
+  return requireScreeningIdentity(req, res, next);
+}
+const {
   DEFAULT_BUFFER_MINUTES,
   timeToMinutes,
   minutesToTime,
@@ -24,18 +145,32 @@ const { SHOWTIME_DATES, SHOWTIME_CINEMAS } = require('../seedData');
 
 // Khởi tạo bộ nhớ tạm (runtime in-memory) cho showtimes khi chưa kết nối MongoDB
 let inMemoryShowtimes = [];
-async function hasRelatedBookings(showtime) {
-  if (!showtime) return false;
+async function hasRelatedBookings(showtime, session) {
+  if (!showtime || !showtime._id) {
+    throw new Error('Missing showtime identity.');
+  }
 
-  const query = {
+  const legacyQuery = {
     cinemaName: showtime.cinemaName,
     room: showtime.room,
     date: showtime.date,
     time: showtime.startTime,
-    movieTitle: showtime.movieTitle,
   };
 
-  return Boolean(await Booking.exists(query));
+  const query = {
+    $or: [
+      { showtimeId: showtime._id },
+      legacyQuery,
+    ],
+  };
+
+  const lookup = Booking.exists(query);
+
+  if (session) {
+    lookup.session(session);
+  }
+
+  return Boolean(await lookup);
 }
 // Helper lấy danh sách showtimes hiện tại (từ DB hoặc in-memory)
 async function getExistingShowtimes({ date, cinemaName, room, isMongoConnected }) {
@@ -53,7 +188,21 @@ async function getExistingShowtimes({ date, cinemaName, room, isMongoConnected }
  * 1. POST /api/showtimes/check-conflict
  * Kiểm tra xem một khung giờ dự kiến có bị trùng hay không (Preview check)
  */
-router.post('/check-conflict', async (req, res) => {
+function requireSchedulingPreviewAccess(req, res, next) {
+  if (!SINGLE_CINEMA_SHOWTIME_WRITES) {
+    return next();
+  }
+
+  return requireAuth(req, res, () =>
+    requireAdmin(req, res, next)
+  );
+}
+
+router.post(
+  '/check-conflict',
+  requireSchedulingPreviewAccess,
+  enforceScreeningIdentity,
+  async (req, res) => {
   try {
     const {
       movieId,
@@ -64,6 +213,43 @@ router.post('/check-conflict', async (req, res) => {
       bufferMinutes = DEFAULT_BUFFER_MINUTES,
       excludeShowtimeId,
     } = req.body;
+
+    if (SINGLE_CINEMA_SHOWTIME_WRITES) {
+      if (!req.app.locals.isMongoConnected) {
+        return res.status(503).json({
+          success: false,
+          code: 'DATABASE_UNAVAILABLE',
+          message: 'Database unavailable.'
+        });
+      }
+
+      const schedule = await prepareShowtimeSchedule({
+        identity: req.screeningIdentity,
+        movieId,
+        date,
+        startTime,
+        bufferMinutes,
+        excludeShowtimeId
+      });
+
+      return res.json({
+        success: true,
+        hasConflict: schedule.hasConflict,
+        reason: schedule.reason,
+        proposedSlot: {
+          movieTitle: schedule.movie.title,
+          ...schedule.normalized,
+          endTime: schedule.interval.endTime,
+          endDate: schedule.interval.endDate,
+          durationMinutes: schedule.interval.durationMinutes,
+          bufferMinutes: schedule.interval.bufferMinutes
+        },
+        overlapDetails: schedule.overlapDetails,
+        conflicts: schedule.conflicts,
+        suggestedSlot: null,
+        suggestedStartTime: null
+      });
+    }
 
     const isMongo = req.app.locals.isMongoConnected;
     const memoryStore = req.app.locals.memoryStore;
@@ -148,6 +334,12 @@ router.post('/check-conflict', async (req, res) => {
       suggestedStartTime: suggestion?.found ? suggestion.suggestedStartTime : null,
     });
   } catch (error) {
+    if (
+      SINGLE_CINEMA_SHOWTIME_WRITES &&
+      sendSchedulingError(res, error)
+    ) {
+      return;
+    }
     console.error('Lỗi khi kiểm tra xung đột lịch chiếu:', error);
     return res.status(500).json({
       success: false,
@@ -161,13 +353,13 @@ router.post('/check-conflict', async (req, res) => {
  * 2. POST /api/showtimes
  * Tạo mới một lịch chiếu
  */
-router.post('/', requireAuth, requireAdmin, async (req, res) => {
+router.post('/', requireAuth, requireAdmin, enforceScreeningIdentity, async (req, res) => {
   try {
     const {
       movieId,
-      cinemaId,
-      cinemaName,
-      room,
+      cinemaId: requestedCinemaId,
+      cinemaName: requestedCinemaName,
+      room: requestedRoom,
       format = '2D PHỤ ĐỀ',
       date,
       startTime,
@@ -177,6 +369,101 @@ router.post('/', requireAuth, requireAdmin, async (req, res) => {
 
     const isMongo = req.app.locals.isMongoConnected;
     const memoryStore = req.app.locals.memoryStore;
+    const identity = req.screeningIdentity;
+
+    if (SINGLE_CINEMA_SHOWTIME_WRITES && !isMongo) {
+      return res.status(503).json({
+        success: false,
+        code: 'DATABASE_UNAVAILABLE',
+        message: 'Database unavailable.',
+      });
+    }
+
+    const cinemaId = identity?.cinemaId ?? requestedCinemaId;
+    const cinemaName = identity?.cinemaName ?? requestedCinemaName;
+    const room = identity?.roomName ?? requestedRoom;
+
+    if (SINGLE_CINEMA_SHOWTIME_WRITES) {
+      if (
+        typeof price !== 'number' ||
+        !Number.isSafeInteger(price) ||
+        price <= 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_PRICE',
+          message: 'Price must be a positive integer.'
+        });
+      }
+
+      if (typeof format !== 'string' || !format.trim()) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_FORMAT',
+          message: 'Screening format is required.'
+        });
+      }
+
+      const created = await withRoomSchedulingTransaction({
+        targets: [roomTarget(identity, true)],
+
+        operation: async ({ session }) => {
+          const identity = await transactionalIdentity(
+            req.screeningIdentity,
+            session
+          );
+
+          const schedule = await prepareShowtimeSchedule({
+            identity,
+            movieId,
+            date,
+            startTime,
+            bufferMinutes,
+            session
+          });
+
+      if (schedule.hasConflict) {
+        rejectSchedule(409, {
+          success: false,
+          code: 'SHOWTIME_CONFLICT',
+          message: schedule.reason,
+          overlapDetails: schedule.overlapDetails,
+          conflicts: schedule.conflicts,
+          suggestedSlot: null,
+          suggestedStartTime: null
+        });
+      }
+
+      const [created] = await Showtime.create([{
+        movieId: schedule.movie.id,
+        movieTitle: schedule.movie.title,
+        cinemaId: identity.cinemaId,
+        roomId: identity.roomId,
+        cinemaAddress: identity.cinemaAddress,
+        ...schedule.normalized,
+        format: format.trim(),
+        endTime: schedule.interval.endTime,
+        durationMinutes: schedule.interval.durationMinutes,
+        bufferMinutes: schedule.interval.bufferMinutes,
+        price,
+        status: 'scheduled',
+        times: [{
+          time: schedule.interval.startTime,
+          price,
+          isAvailable: true
+        }]
+      }], { session });
+
+          return created;
+        }
+      });
+
+      return res.status(201).json({
+        success: true,
+        message: 'Showtime created successfully.',
+        data: created
+      });
+    }
 
     // Bước 1: Kiểm tra tính hợp lệ của phim
     const movieValidation = await validateMovieData(movieId, memoryStore);
@@ -246,6 +533,10 @@ router.post('/', requireAuth, requireAdmin, async (req, res) => {
       movieId: movie.id,
       movieTitle: movie.title,
       cinemaId: cinemaId || null,
+      ...(identity ? {
+        roomId: identity.roomId,
+        cinemaAddress: identity.cinemaAddress,
+      } : {}),
       cinemaName: norm.cinemaName,
       room: norm.room,
       format,
@@ -286,6 +577,9 @@ router.post('/', requireAuth, requireAdmin, async (req, res) => {
       });
     }
   } catch (error) {
+    if (SINGLE_CINEMA_SHOWTIME_WRITES) {
+      return sendTransactionError(res, error);
+    }
     console.error('Lỗi khi tạo lịch chiếu:', error);
     return res.status(500).json({
       success: false,
@@ -536,7 +830,7 @@ router.get('/:id', async (req, res) => {
     });
   }
 });
-router.put('/:id', requireAuth, requireAdmin, async (req, res) => {
+router.put('/:id', requireAuth, requireAdmin, enforceScreeningIdentity, async (req, res) => {
   try {
     const { id } = req.params;
     const {
@@ -548,13 +842,265 @@ router.put('/:id', requireAuth, requireAdmin, async (req, res) => {
       startTime,
       price,
       status,
-      bufferMinutes = DEFAULT_BUFFER_MINUTES,
+      bufferMinutes: requestedBufferMinutes,
     } = req.body;
 
     const isMongo = req.app.locals.isMongoConnected;
     const memoryStore = req.app.locals.memoryStore;
+    const identity = req.screeningIdentity;
+
+    if (SINGLE_CINEMA_SHOWTIME_WRITES) {
+      parseObjectId(id, 'showtimeId');
+    }
+
+    if (SINGLE_CINEMA_SHOWTIME_WRITES && !isMongo) {
+      return res.status(503).json({
+        success: false,
+        code: 'DATABASE_UNAVAILABLE',
+        message: 'Database unavailable.',
+      });
+    }
 
     // Tìm lịch chiếu hiện có
+    if (SINGLE_CINEMA_SHOWTIME_WRITES) {
+      const source = roomTarget(
+        await Showtime.findById(id).lean()
+      );
+
+      const updated = await withRoomSchedulingTransaction({
+        targets: [
+          source,
+          roomTarget(identity, true)
+        ],
+
+        operation: async ({ session }) => {
+          const currentShowtime = await Showtime
+            .findById(id)
+            .session(session);
+
+          assertSourceRoom(currentShowtime, source);
+
+          const identity = await transactionalIdentity(
+            req.screeningIdentity,
+            session
+          );
+
+const hasBookings = await hasRelatedBookings(currentShowtime, session);
+
+if (hasBookings) {
+  if (
+    identity &&
+    (
+      String(currentShowtime.cinemaId) !== identity.cinemaId ||
+      String(currentShowtime.roomId) !== identity.roomId
+    )
+  ) {
+    rejectSchedule(409, {
+      success: false,
+      code: 'BOOKING_IDENTITY_PROTECTED',
+      message: 'Cannot change cinema or room identity of a booked showtime.',
+    });
+  }
+
+  const protectedFields = [
+    ['movieId', movieId, currentShowtime.movieId],
+    ['date', date, currentShowtime.date],
+    ['startTime', startTime, currentShowtime.startTime],
+  ];
+
+  const changesProtectedField = protectedFields.some(
+    ([, newValue, oldValue]) =>
+      newValue !== undefined &&
+      String(newValue) !== String(oldValue)
+  );
+
+  if (changesProtectedField) {
+    rejectSchedule(409, {
+      success: false,
+      message:
+        'Suất chiếu đã có lịch sử đặt vé. Không được thay đổi phim, rạp, phòng, ngày hoặc giờ.',
+    });
+  }
+}
+
+
+
+          const bufferMinutes =
+            requestedBufferMinutes === undefined
+              ? currentShowtime.bufferMinutes
+              : requestedBufferMinutes;
+
+
+      const targetMovieId = movieId === undefined
+        ? String(currentShowtime.movieId)
+        : movieId;
+
+      const targetDate = date === undefined
+        ? currentShowtime.date
+        : date;
+
+      const targetStartTime = startTime === undefined
+        ? currentShowtime.startTime
+        : startTime;
+
+      const targetPrice = price === undefined
+        ? currentShowtime.price
+        : price;
+
+      const targetFormat = format === undefined
+        ? currentShowtime.format
+        : format;
+
+      const targetStatus = status === undefined
+        ? currentShowtime.status
+        : status;
+
+      if (
+        !Number.isSafeInteger(targetPrice) ||
+        targetPrice <= 0
+      ) {
+        rejectSchedule(400, {
+          success: false,
+          code: 'INVALID_PRICE',
+          message: 'Price must be a positive integer.'
+        });
+      }
+
+      if (
+        typeof targetFormat !== 'string' ||
+        !targetFormat.trim()
+      ) {
+        rejectSchedule(400, {
+          success: false,
+          code: 'INVALID_FORMAT',
+          message: 'Screening format is required.'
+        });
+      }
+
+      if (
+        !['scheduled', 'cancelled', 'completed']
+          .includes(targetStatus)
+      ) {
+        rejectSchedule(400, {
+          success: false,
+          code: 'INVALID_STATUS',
+          message: 'Invalid showtime status.'
+        });
+      }
+
+      if (
+        hasBookings &&
+        (
+          bufferMinutes !== currentShowtime.bufferMinutes ||
+          targetFormat !== currentShowtime.format ||
+          targetStatus !== currentShowtime.status
+        )
+      ) {
+        rejectSchedule(409, {
+          success: false,
+          code: 'BOOKING_SCHEDULE_PROTECTED',
+          message: 'Cannot change scheduling details of a booked showtime.'
+        });
+      }
+
+      const schedule = await prepareShowtimeSchedule({
+        identity,
+        movieId: targetMovieId,
+        date: targetDate,
+        startTime: targetStartTime,
+        bufferMinutes,
+        excludeShowtimeId: id,
+        session
+      });
+
+      if (
+        hasBookings &&
+        schedule.movie.durationMinutes !==
+          currentShowtime.durationMinutes
+      ) {
+        rejectSchedule(409, {
+          success: false,
+          code: 'BOOKING_DURATION_PROTECTED',
+          message: 'Cannot change duration of a booked showtime.'
+        });
+      }
+
+      if (
+        targetStatus !== 'cancelled' &&
+        schedule.hasConflict
+      ) {
+        rejectSchedule(409, {
+          success: false,
+          code: 'SHOWTIME_CONFLICT',
+          message: schedule.reason,
+          overlapDetails: schedule.overlapDetails,
+          conflicts: schedule.conflicts,
+          suggestedSlot: null,
+          suggestedStartTime: null
+        });
+      }
+
+      const updated = await Showtime.findByIdAndUpdate(
+        id,
+        {
+          movieId: schedule.movie.id,
+          movieTitle: hasBookings
+            ? currentShowtime.movieTitle
+            : schedule.movie.title,
+
+          cinemaId: identity.cinemaId,
+          roomId: identity.roomId,
+
+          cinemaAddress: hasBookings
+            ? currentShowtime.cinemaAddress
+            : identity.cinemaAddress,
+
+          ...schedule.normalized,
+
+          ...(hasBookings ? {
+            cinemaName: currentShowtime.cinemaName,
+            room: currentShowtime.room
+          } : {}),
+          format: targetFormat.trim(),
+          status: targetStatus,
+          endTime: schedule.interval.endTime,
+          durationMinutes: schedule.interval.durationMinutes,
+          bufferMinutes: schedule.interval.bufferMinutes,
+          price: targetPrice,
+          times: [{
+            time: schedule.interval.startTime,
+            price: targetPrice,
+            isAvailable: targetStatus === 'scheduled'
+          }]
+        },
+        {
+          new: true,
+          runValidators: true,
+          session
+        }
+      );
+
+      if (!updated) {
+        rejectSchedule(404, {
+          success: false,
+          code: 'SHOWTIME_NOT_FOUND',
+          message: 'Showtime does not exist.'
+        });
+      }
+
+
+
+          return updated;
+        }
+      });
+
+      return res.json({
+        success: true,
+        message: 'Showtime updated successfully.',
+        data: updated
+      });
+    }
+
     let currentShowtime = null;
     if (isMongo) {
       currentShowtime = await Showtime.findById(id);
@@ -574,10 +1120,24 @@ router.put('/:id', requireAuth, requireAdmin, async (req, res) => {
 const hasBookings = await hasRelatedBookings(currentShowtime);
 
 if (hasBookings) {
+  if (
+    identity &&
+    (
+      String(currentShowtime.cinemaId) !== identity.cinemaId ||
+      String(currentShowtime.roomId) !== identity.roomId
+    )
+  ) {
+    return res.status(409).json({
+      success: false,
+      code: 'BOOKING_IDENTITY_PROTECTED',
+      message: 'Cannot change cinema or room identity of a booked showtime.',
+    });
+  }
+
   const protectedFields = [
     ['movieId', movieId, currentShowtime.movieId],
-    ['cinemaName', cinemaName, currentShowtime.cinemaName],
-    ['room', room, currentShowtime.room],
+    ['cinemaName', identity?.cinemaName ?? cinemaName, currentShowtime.cinemaName],
+    ['room', identity?.roomName ?? room, currentShowtime.room],
     ['date', date, currentShowtime.date],
     ['startTime', startTime, currentShowtime.startTime],
   ];
@@ -597,9 +1157,16 @@ if (hasBookings) {
   }
 }
 
+
+
+    const bufferMinutes =
+      requestedBufferMinutes === undefined
+        ? DEFAULT_BUFFER_MINUTES
+        : requestedBufferMinutes;
+
     const targetMovieId = movieId || currentShowtime.movieId;
-    const targetCinemaName = cinemaName || currentShowtime.cinemaName;
-    const targetRoom = room || currentShowtime.room;
+    const targetCinemaName = identity?.cinemaName ?? (cinemaName || currentShowtime.cinemaName);
+    const targetRoom = identity?.roomName ?? (room || currentShowtime.room);
     const targetDate = date || currentShowtime.date;
     const targetStartTime = startTime || currentShowtime.startTime;
 
@@ -674,6 +1241,11 @@ if (hasBookings) {
     const updatedFields = {
       movieId: movie.id,
       movieTitle: movie.title,
+      ...(identity ? {
+        cinemaId: identity.cinemaId,
+        roomId: identity.roomId,
+        cinemaAddress: identity.cinemaAddress,
+      } : {}),
       cinemaName: norm.cinemaName,
       room: norm.room,
       date: norm.date,
@@ -695,7 +1267,7 @@ if (hasBookings) {
     if (status) updatedFields.status = status;
 
     if (isMongo) {
-      const updated = await Showtime.findByIdAndUpdate(id, updatedFields, { new: true });
+      const updated = await Showtime.findByIdAndUpdate(id, updatedFields, { new: true, runValidators: true });
       return res.json({
         success: true,
         message: 'Cập nhật lịch chiếu thành công!',
@@ -710,6 +1282,9 @@ if (hasBookings) {
       });
     }
   } catch (error) {
+    if (SINGLE_CINEMA_SHOWTIME_WRITES) {
+      return sendTransactionError(res, error);
+    }
     console.error('Lỗi khi cập nhật lịch chiếu:', error);
     return res.status(500).json({
       success: false,
@@ -730,6 +1305,53 @@ router.delete('/:id', requireAuth, requireAdmin, async (req, res) => {  try {
       return res.status(503).json({
         success: false,
         message: "Không thể xóa suất chiếu khi MongoDB chưa kết nối.",
+      });
+    }
+
+    if (SINGLE_CINEMA_SHOWTIME_WRITES) {
+      parseObjectId(id, 'showtimeId');
+
+      const source = roomTarget(
+        await Showtime.findById(id).lean()
+      );
+
+      await withRoomSchedulingTransaction({
+        targets: [source],
+
+        operation: async ({ session }) => {
+          const showtime = await Showtime
+            .findById(id)
+            .session(session);
+
+          assertSourceRoom(showtime, source);
+
+          if (await hasRelatedBookings(showtime, session)) {
+            rejectSchedule(409, {
+              success: false,
+              code: 'BOOKING_SCHEDULE_PROTECTED',
+              message: 'Showtime has booking history.'
+            });
+          }
+
+          const deleted = await Showtime.findByIdAndDelete(
+            id,
+            { session }
+          );
+
+          if (!deleted) {
+            rejectSchedule(404, {
+              success: false,
+              code: 'SHOWTIME_NOT_FOUND',
+              message: 'Showtime does not exist.'
+            });
+          }
+        }
+      });
+
+      return res.json({
+        success: true,
+        message: 'Showtime deleted successfully.',
+        deletedId: id
       });
     }
 
@@ -782,6 +1404,9 @@ router.delete('/:id', requireAuth, requireAdmin, async (req, res) => {  try {
       });
     }
   } catch (error) {
+    if (SINGLE_CINEMA_SHOWTIME_WRITES) {
+      return sendTransactionError(res, error);
+    }
     console.error('Lỗi khi xóa lịch chiếu:', error);
     return res.status(500).json({
       success: false,

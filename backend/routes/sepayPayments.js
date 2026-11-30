@@ -1,7 +1,9 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const { authMiddleware } = require('../middleware/auth');
-const Booking = require('../models/Booking');
+const {
+  findBookingForOwner
+} = require('../services/bookingArchiveService');
 const PaymentIntent = require('../models/PaymentIntent');
 const SeatReservation = require('../models/SeatReservation');
 const { persistBookingData } = require('../services/bookingPersistence');
@@ -67,10 +69,15 @@ router.get('/:id', authMiddleware, async (req, res) => {
       }
     }
 
-    const booking =
+    const bookingResult =
       intent.status === 'paid'
-        ? await Booking.findById(intent.bookingId).lean()
+        ? await findBookingForOwner({
+            bookingId: intent.bookingId,
+            userId: req.userId
+          })
         : null;
+
+    const booking = bookingResult?.booking ?? null;
 
     return res.json({
       success: true,

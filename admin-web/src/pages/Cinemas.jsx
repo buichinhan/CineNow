@@ -1,444 +1,784 @@
-
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Building2,
-  MapPin,
-  Plus,
-  Search,
+  Monitor,
+  Armchair,
+  Activity,
+  Wrench,
+  Ticket,
   RefreshCw,
-  Pencil,
-  Power,
-  RotateCcw,
-  X,
+  ArrowLeft,
   Save,
   AlertCircle,
+  CheckCircle,
+  Power,
+  ShieldCheck
 } from "lucide-react";
 
 import {
-  getCinemas,
-  createCinema,
-  updateCinema,
-  updateCinemaStatus,
+  getPrimaryCinema,
+  updatePrimaryCinema,
+  updateCinemaOperatingStatus
 } from "../services/api";
 
+import CinemaRooms from "./CinemaRooms";
+import CinemaSeats from "./CinemaSeats";
 import "./Cinemas.css";
 
-const EMPTY_FORM = {
-  name: "",
-  address: "",
-  district: "",
-  city: "TP. Hồ Chí Minh",
-  distance: "1,2 km",
-  status: "ACTIVE",
-};
+const MODULES = [
+  {
+    id: "information",
+    title: "Thông tin rạp",
+    description: "Địa chỉ, liên hệ và trạng thái hoạt động",
+    icon: Building2
+  },
+  {
+    id: "rooms",
+    title: "Phòng chiếu",
+    description: "Quản lý danh sách phòng chiếu",
+    icon: Monitor
+  },
+  {
+    id: "seats",
+    title: "Sơ đồ ghế",
+    description: "Thiết lập vị trí và loại ghế",
+    icon: Armchair
+  },
+  {
+    id: "monitoring",
+    title: "Giám sát phòng",
+    description: "Theo dõi trạng thái hoạt động",
+    icon: Activity
+  },
+  {
+    id: "maintenance",
+    title: "Bảo trì",
+    description: "Quản lý thiết bị và sự cố",
+    icon: Wrench
+  },
+  {
+    id: "pricing",
+    title: "Cấu hình giá vé",
+    description: "Thiết lập giá vé và phụ phí",
+    icon: Ticket
+  }
+];
 
-function isActive(cinema) {
-  return cinema.status !== "INACTIVE";
+const FIELDS = [
+  { key: "name", label: "Tên rạp", max: 100, required: true },
+  { key: "address", label: "Địa chỉ", max: 300, required: true },
+  { key: "district", label: "Quận / Huyện", max: 100, required: true },
+  { key: "city", label: "Tỉnh / Thành phố", max: 100, required: true },
+  { key: "latitude", label: "Vĩ độ (Latitude)", type: "number" },
+  { key: "longitude", label: "Kinh độ (Longitude)", type: "number" },
+  { key: "phone", label: "Số điện thoại", max: 16, type: "tel" },
+  { key: "email", label: "Email", max: 254, type: "email" },
+  { key: "openingTime", label: "Giờ mở cửa", type: "time" },
+  { key: "closingTime", label: "Giờ đóng cửa", type: "time" }
+];
+
+function createForm(cinema) {
+  const form = {};
+
+  for (const field of FIELDS) {
+    form[field.key] = String(cinema?.[field.key] ?? "");
+  }
+
+  form.description = cinema?.description ?? "";
+
+  return form;
+}
+
+function validateForm(form) {
+  const data = {};
+
+  for (const field of FIELDS) {
+    const value = form[field.key].trim();
+
+    if (field.required && !value) {
+      throw new Error(`${field.label} không được để trống.`);
+    }
+
+    if (field.max && value.length > field.max) {
+      throw new Error(`${field.label} quá dài.`);
+    }
+
+    data[field.key] = value;
+  }
+
+  if (data.name.length < 3) {
+    throw new Error("Tên rạp phải có ít nhất 3 ký tự.");
+  }
+
+  if (
+    data.phone &&
+    !/^\+?[0-9]{8,15}$/.test(data.phone)
+  ) {
+    throw new Error("Số điện thoại không hợp lệ.");
+  }
+
+  if (
+    data.email &&
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)
+  ) {
+    throw new Error("Email không hợp lệ.");
+  }
+
+  if (
+    Boolean(data.latitude) !== Boolean(data.longitude)
+  ) {
+    throw new Error("Phải nhập đồng thời vĩ độ và kinh độ.");
+  }
+
+  for (const [key, min, max] of [
+    ["latitude", -90, 90],
+    ["longitude", -180, 180]
+  ]) {
+    if (data[key] === "") {
+      data[key] = null;
+      continue;
+    }
+
+    const number = Number(data[key]);
+
+    if (!Number.isFinite(number) || number < min || number > max) {
+      throw new Error(`${key} không hợp lệ.`);
+    }
+
+    data[key] = number;
+  }
+
+  if (
+    Boolean(data.openingTime) !== Boolean(data.closingTime)
+  ) {
+    throw new Error("Phải nhập đầy đủ giờ mở và đóng cửa.");
+  }
+
+  for (const key of ["openingTime", "closingTime"]) {
+    if (
+      data[key] &&
+      !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(data[key])
+    ) {
+      throw new Error("Giờ hoạt động không hợp lệ.");
+    }
+  }
+
+  if (
+    data.openingTime &&
+    data.openingTime === data.closingTime
+  ) {
+    throw new Error("Giờ mở và đóng cửa phải khác nhau.");
+  }
+
+  data.description = form.description.trim();
+
+  if (data.description.length > 1000) {
+    throw new Error("Mô tả tối đa 1000 ký tự.");
+  }
+
+  return data;
 }
 
 export default function Cinemas() {
-  const [cinemas, setCinemas] = useState([]);
+  const [cinema, setCinema] = useState(null);
+  const [form, setForm] = useState(createForm(null));
+  const [section, setSection] = useState("dashboard");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("ALL");
-  const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const [operatingTarget, setOperatingTarget] = useState(null);
+  const [closureReason, setClosureReason] = useState("");
+  const [requiresReload, setRequiresReload] = useState(false);
 
-  async function loadCinemas() {
+  const operatingKnown =
+    ["OPEN", "CLOSED"].includes(cinema?.operatingStatus);
+
+  const isOpen = cinema?.operatingStatus === "OPEN";
+
+  const formDirty =
+    JSON.stringify(form) !== JSON.stringify(createForm(cinema));
+
+  const busy = loading || saving;
+
+  const requestRef = useRef(null);
+  const savingRef = useRef(false);
+  const mountedRef = useRef(false);
+
+  async function loadCinema() {
+    if (savingRef.current) return;
+
+    requestRef.current?.abort();
+
+    const controller = new AbortController();
+    requestRef.current = controller;
+
     setLoading(true);
     setError("");
+    setSuccess("");
 
     try {
-      const data = await getCinemas();
-      setCinemas(data);
+      const data = await getPrimaryCinema({
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(15000)
+        ])
+      });
+
+      if (!controller.signal.aborted) {
+        if (
+          !["OPEN", "CLOSED"].includes(data.operatingStatus) ||
+          typeof data.closureReason !== "string" ||
+          (
+            data.operatingStatus === "CLOSED" &&
+            (
+              data.closureReason.trim().length < 5 ||
+              data.closureReason.length > 500
+            )
+          ) ||
+          (
+            data.operatingStatus === "OPEN" &&
+            data.closureReason !== ""
+          )
+        ) {
+          throw new Error("Không xác định được trạng thái hoạt động của rạp.");
+        }
+
+        setCinema(data);
+        setForm(createForm(data));
+        setOperatingTarget(null);
+        setClosureReason("");
+        setRequiresReload(false);
+      }
     } catch (err) {
-      setError(err.message || "Không thể tải danh sách rạp.");
+      if (!controller.signal.aborted) {
+        setCinema(null);
+        setError(
+          err.message === "Primary cinema is not configured."
+            ? "Rạp chính chưa được cấu hình."
+            : err.message || "Không thể tải thông tin rạp."
+        );
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
-    loadCinemas();
+    mountedRef.current = true;
+    loadCinema();
+
+    return () => {
+      mountedRef.current = false;
+      requestRef.current?.abort();
+    };
   }, []);
-
-  const counts = useMemo(() => ({
-    all: cinemas.length,
-    active: cinemas.filter(isActive).length,
-    inactive: cinemas.filter((c) => !isActive(c)).length,
-  }), [cinemas]);
-
-  const filtered = useMemo(() => {
-    const keyword = search.trim().toLocaleLowerCase("vi");
-
-    return cinemas.filter((cinema) => {
-      const status = isActive(cinema) ? "ACTIVE" : "INACTIVE";
-
-      if (filter !== "ALL" && filter !== status) {
-        return false;
-      }
-
-      return (
-        !keyword ||
-        [
-          cinema.name,
-          cinema.address,
-          cinema.district,
-          cinema.city,
-        ].some((value) =>
-          String(value || "")
-            .toLocaleLowerCase("vi")
-            .includes(keyword)
-        )
-      );
-    });
-  }, [cinemas, search, filter]);
-
-  function openCreate() {
-    setEditing({ mode: "create" });
-    setForm({ ...EMPTY_FORM });
-    setError("");
-    setMessage("");
-  }
-
-  function openEdit(cinema) {
-    setEditing({ mode: "edit", id: cinema._id });
-    setForm({
-      name: cinema.name || "",
-      address: cinema.address || "",
-      district: cinema.district || "",
-      city: cinema.city || "",
-      distance: cinema.distance || "",
-      status: isActive(cinema) ? "ACTIVE" : "INACTIVE",
-    });
-    setError("");
-    setMessage("");
-  }
-
-  function changeField(event) {
-    const { name, value } = event.target;
-
-    setForm((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
-  }
 
   async function saveCinema(event) {
     event.preventDefault();
 
     if (
-      !form.name.trim() ||
-      !form.address.trim() ||
-      !form.district.trim()
-    ) {
-      setError("Vui lòng nhập tên rạp, địa chỉ và quận/huyện.");
+      !cinema ||
+      savingRef.current ||
+      loading ||
+      requiresReload ||
+      operatingTarget
+    ) return;
+
+    setError("");
+    setSuccess("");
+
+    let payload;
+
+    try {
+      payload = validateForm({
+        ...form,
+        latitude: String(cinema.latitude ?? ""),
+        longitude: String(cinema.longitude ?? "")
+      });
+    } catch (err) {
+      setError(err.message);
       return;
     }
 
-    setBusy(true);
-    setError("");
-
-    const payload = {
-      name: form.name.trim(),
-      address: form.address.trim(),
-      district: form.district.trim(),
-      city: form.city.trim(),
-      distance: form.distance.trim(),
-      status: form.status,
-    };
+    savingRef.current = true;
+    setSaving(true);
 
     try {
-      if (editing.mode === "create") {
-        await createCinema(payload);
-        setMessage("Đã thêm rạp thành công.");
-      } else {
-        await updateCinema(editing.id, payload);
-        setMessage("Đã cập nhật thông tin rạp.");
-      }
+      const updated = await updatePrimaryCinema(
+        payload,
+        cinema.version
+      );
 
-      setEditing(null);
-      await loadCinemas();
+      if (!mountedRef.current) return;
+
+      setCinema(updated);
+      setForm(createForm(updated));
+      setSuccess("Đã cập nhật thông tin rạp.");
     } catch (err) {
-      setError(err.message || "Không thể lưu thông tin rạp.");
+      if (mountedRef.current) {
+        setRequiresReload(true);
+
+        setError(
+          err.message === "Cinema identity cannot be changed after showtimes or bookings exist."
+            ? "Không thể thay đổi thông tin định danh rạp khi đã có suất chiếu hoặc vé. Hãy làm mới dữ liệu."
+            : `${err.message} Hãy làm mới dữ liệu trước khi thử lại.`
+        );
+      }
     } finally {
-      setBusy(false);
+      savingRef.current = false;
+
+      if (mountedRef.current) {
+        setSaving(false);
+      }
     }
   }
 
-  async function changeStatus(cinema) {
-    const next = isActive(cinema) ? "INACTIVE" : "ACTIVE";
-    const action = next === "ACTIVE"
-      ? "mở lại hoạt động"
-      : "tạm ngừng hoạt động";
+  function beginOperatingChange() {
+    if (
+      !cinema ||
+      !operatingKnown ||
+      busy ||
+      savingRef.current ||
+      formDirty ||
+      requiresReload
+    ) return;
+
+    setError("");
+    setSuccess("");
+    setClosureReason("");
+    setOperatingTarget(isOpen ? "CLOSED" : "OPEN");
+  }
+
+  function cancelOperatingChange() {
+    if (savingRef.current) return;
+
+    setOperatingTarget(null);
+    setClosureReason("");
+  }
+
+  async function confirmOperatingChange() {
+    if (
+      !cinema ||
+      !operatingKnown ||
+      !operatingTarget ||
+      busy ||
+      savingRef.current ||
+      formDirty ||
+      requiresReload
+    ) return;
+
+    const target = operatingTarget;
+
+    if (!["OPEN", "CLOSED"].includes(target)) return;
+    if (target === cinema.operatingStatus) return;
+
+    const reason =
+      target === "CLOSED" ? closureReason.trim() : "";
 
     if (
-      !window.confirm(
-        `Bạn muốn ${action} rạp "${cinema.name}"?`
-      )
+      target === "CLOSED" &&
+      (reason.length < 5 || reason.length > 500)
     ) {
+      setError("Lý do tạm ngừng phải từ 5 đến 500 ký tự.");
       return;
     }
 
-    setBusy(true);
+    savingRef.current = true;
+    setSaving(true);
     setError("");
-    setMessage("");
+    setSuccess("");
 
     try {
-      await updateCinemaStatus(cinema._id, next);
-      setMessage(`Đã ${action} rạp "${cinema.name}".`);
-      await loadCinemas();
+      const updated = await updateCinemaOperatingStatus(
+        target,
+        reason,
+        cinema.version
+      );
+
+      if (!mountedRef.current) return;
+
+      if (updated._id !== cinema._id) {
+        throw new Error("Thông tin rạp phản hồi không hợp lệ.");
+      }
+
+      setCinema(updated);
+      setForm(createForm(updated));
+      setOperatingTarget(null);
+      setClosureReason("");
+
+      setSuccess(
+        target === "OPEN"
+          ? "Đã mở lại hoạt động rạp."
+          : "Đã tạm ngừng hoạt động rạp."
+      );
     } catch (err) {
-      setError(err.message || "Không thể cập nhật trạng thái.");
+      if (mountedRef.current) {
+        setRequiresReload(true);
+        setOperatingTarget(null);
+
+        setError(
+          `${err.message || "Không thể cập nhật trạng thái."} Hãy làm mới để xác nhận trạng thái thực tế.`
+        );
+      }
     } finally {
-      setBusy(false);
+      savingRef.current = false;
+
+      if (mountedRef.current) {
+        setSaving(false);
+      }
     }
+  }
+
+  function goBack() {
+    if (saving) return;
+
+    setSection("dashboard");
+    setForm(createForm(cinema));
+    setOperatingTarget(null);
+    setClosureReason("");
+    setSuccess("");
   }
 
   return (
-    <div className="cinemas-page">
-      <div className="cinemas-heading">
+    <div className="sc-page">
+      <header className="sc-heading">
         <div>
-          <h2>Danh sách rạp chiếu phim</h2>
-          <p>
-            Quản lý hệ thống rạp chiếu phim CineNow.
-          </p>
+          <span className="sc-eyebrow">
+            SINGLE CINEMA MANAGEMENT
+          </span>
+          <h1>Quản lý rạp</h1>
+          <p>Quản lý cơ sở vật chất và thông tin rạp CineNow</p>
         </div>
 
-        <div className="cinemas-heading-actions">
-          <button
-            className="cinemas-secondary"
-            onClick={loadCinemas}
-            disabled={loading || busy}
-          >
-            <RefreshCw size={17} />
-            Làm mới
-          </button>
-
-          <button
-            className="cinemas-primary"
-            onClick={openCreate}
-            disabled={busy}
-          >
-            <Plus size={18} />
-            Thêm rạp
-          </button>
-        </div>
-      </div>
-
-      <div className="cinemas-stats">
-        {[
-          ["Tổng số rạp", counts.all],
-          ["Đang hoạt động", counts.active],
-          ["Tạm ngừng", counts.inactive],
-        ].map(([label, count]) => (
-          <div className="cinemas-stat" key={label}>
-            <span>{label}</span>
-            <strong>{count}</strong>
-          </div>
-        ))}
-      </div>
-
-      {message && (
-        <div className="cinemas-success">{message}</div>
-      )}
+        <button
+          className="sc-button"
+          disabled={loading || saving}
+          onClick={loadCinema}
+        >
+          <RefreshCw size={17} />
+          Làm mới
+        </button>
+      </header>
 
       {error && (
-        <div className="cinemas-error">
-          <AlertCircle size={18} />
-          {error}
+        <div className="sc-alert sc-error" role="alert">
+          <AlertCircle size={19} />
+          <span>{error}</span>
         </div>
       )}
 
-      <div className="cinemas-toolbar">
-        <div className="cinemas-search">
-          <Search size={18} />
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Tìm tên rạp, địa chỉ, thành phố..."
-          />
+      {success && (
+        <div className="sc-alert sc-success" role="status">
+          <CheckCircle size={19} />
+          <span>{success}</span>
         </div>
+      )}
 
-        <select
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-        >
-          <option value="ALL">Tất cả trạng thái</option>
-          <option value="ACTIVE">Đang hoạt động</option>
-          <option value="INACTIVE">Tạm ngừng</option>
-        </select>
-      </div>
+      {section === "dashboard" ? (
+        <>
+          <div className="sc-hero">
+            <div className="sc-hero-icon">
+              <Building2 size={36} />
+            </div>
 
-      {loading ? (
-        <div className="cinemas-empty">
-          Đang tải danh sách rạp...
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="cinemas-empty">
-          <Building2 size={40} />
-          <p>Không tìm thấy rạp phù hợp.</p>
-        </div>
-      ) : (
-        <div className="cinemas-list">
-          {filtered.map((cinema) => (
-            <div className="cinemas-item" key={cinema._id}>
-              <div className="cinemas-icon">
-                <Building2 size={30} />
-              </div>
+            <div className="sc-hero-content">
+              <span>RẠP CHIẾU PHIM</span>
+              <h2>
+                {loading
+                  ? "Đang tải..."
+                  : cinema?.name || "Chưa cấu hình rạp"}
+              </h2>
+              <p>
+                {cinema?.address || "Chưa có thông tin địa chỉ"}
+              </p>
+            </div>
 
-              <div className="cinemas-info">
-                <h3>{cinema.name}</h3>
+            {cinema && (
+              <span
+                className={`sc-active ${
+                  requiresReload || !operatingKnown
+                    ? "sc-status-unknown"
+                    : isOpen
+                      ? ""
+                      : "sc-status-closed"
+                }`}
+              >
+                {requiresReload || !operatingKnown
+                  ? "Cần làm mới"
+                  : isOpen
+                    ? "Đang hoạt động"
+                    : "Tạm ngừng hoạt động"}
+              </span>
+            )}
+          </div>
 
-                <p>
-                  <MapPin size={15} />
-                  {cinema.address}
-                </p>
+          <div className="sc-grid">
+            {MODULES.map(item => {
+              const Icon = item.icon;
+              const ready = ["information", "rooms", "seats"].includes(item.id);
 
-                <div className="cinemas-meta">
-                  <span>
-                    {cinema.district}
-                    {cinema.city ? ` · ${cinema.city}` : ""}
+              return (
+                <button
+                  key={item.id}
+                  className="sc-module"
+                  disabled={!ready || loading || saving}
+                  onClick={() => setSection(item.id)}
+                >
+                  <div className="sc-module-icon">
+                    <Icon size={26} />
+                  </div>
+
+                  <h3>{item.title}</h3>
+                  <p>{item.description}</p>
+
+                  <span className="sc-module-status">
+                    {ready ? "Xem thông tin" : "Sắp triển khai"}
                   </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      ) : section === "rooms" ? (
+        <CinemaRooms onBack={goBack} />
+      ) : section === "seats" ? (
+        <CinemaSeats onBack={goBack} />
+      ) : (
+        <section className="sc-panel">
+          <div className="sc-panel-header">
+            <button
+              className="sc-button"
+              onClick={goBack}
+              disabled={saving}
+            >
+              <ArrowLeft size={17} />
+              Quay lại
+            </button>
 
-                  <span
-                    className={`cinemas-status ${
-                      isActive(cinema) ? "active" : "inactive"
-                    }`}
+            <h2>Thông tin rạp</h2>
+          </div>
+
+          {!cinema ? (
+            <div className="sc-empty">
+              {loading
+                ? "Đang tải thông tin..."
+                : "Cần cấu hình rạp chính trước khi chỉnh sửa."}
+            </div>
+          ) : (
+            <>
+              <section
+                className={`sc-operating ${
+                  isOpen ? "sc-operating-open" : "sc-operating-closed"
+                }`}
+                aria-label="Trạng thái hoạt động rạp"
+              >
+                <div className="sc-operating-row">
+                  <div className="sc-operating-icon">
+                    <Power size={25} />
+                  </div>
+
+                  <div className="sc-operating-content">
+                    <span>TRẠNG THÁI VẬN HÀNH</span>
+
+                    <h3>
+                      {requiresReload || !operatingKnown
+                        ? "Cần xác nhận trạng thái"
+                        : isOpen
+                          ? "Đang hoạt động"
+                          : "Tạm ngừng hoạt động"}
+                    </h3>
+
+                    <p>
+                      {requiresReload
+                        ? "Làm mới dữ liệu trước khi tiếp tục."
+                        : isOpen
+                          ? "Rạp đang tiếp nhận yêu cầu đặt vé."
+                          : "Rạp không tiếp nhận yêu cầu đặt vé mới."}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label="Bật hoặc tắt hoạt động rạp"
+                    aria-checked={isOpen}
+                    className={`sc-switch ${isOpen ? "is-on" : ""}`}
+                    disabled={
+                      busy ||
+                      !operatingKnown ||
+                      requiresReload ||
+                      formDirty ||
+                      Boolean(operatingTarget)
+                    }
+                    onClick={beginOperatingChange}
                   >
-                    {isActive(cinema)
-                      ? "Đang hoạt động"
-                      : "Tạm ngừng"}
+                    <span className="sc-switch-thumb" />
+                  </button>
+                </div>
+
+                {formDirty && (
+                  <p className="sc-operating-note">
+                    Hãy lưu thông tin hoặc quay lại trước khi đổi trạng thái.
+                  </p>
+                )}
+
+                {!isOpen && cinema.closureReason && (
+                  <div className="sc-closure-reason">
+                    <strong>Lý do tạm ngừng</strong>
+                    <p>{cinema.closureReason}</p>
+                  </div>
+                )}
+
+                {operatingTarget && (
+                  <div className="sc-operating-confirm">
+                    <h4>
+                      {operatingTarget === "CLOSED"
+                        ? "Xác nhận tạm ngừng hoạt động"
+                        : "Xác nhận mở lại rạp"}
+                    </h4>
+
+                    <p>
+                      {operatingTarget === "CLOSED"
+                        ? "Yêu cầu giữ ghế, đặt vé và tạo thanh toán mới sẽ bị chặn trong chế độ Single Cinema."
+                        : "Khách hàng có thể tiếp tục đặt vé sau khi rạp mở lại."}
+                    </p>
+
+                    {operatingTarget === "CLOSED" && (
+                      <label>
+                        Lý do tạm ngừng *
+                        <textarea
+                          rows={3}
+                          maxLength={500}
+                          disabled={saving}
+                          value={closureReason}
+                          placeholder="Ví dụ: Bảo trì hệ thống phòng chiếu..."
+                          onChange={event =>
+                            setClosureReason(event.target.value)
+                          }
+                        />
+                        <small>
+                          {closureReason.length}/500 ký tự
+                        </small>
+                      </label>
+                    )}
+
+                    <div className="sc-operating-actions">
+                      <button
+                        type="button"
+                        className="sc-button"
+                        disabled={saving}
+                        onClick={cancelOperatingChange}
+                      >
+                        Hủy
+                      </button>
+
+                      <button
+                        type="button"
+                        className={`sc-button ${
+                          operatingTarget === "CLOSED"
+                            ? "sc-primary"
+                            : "sc-open-button"
+                        }`}
+                        disabled={
+                          busy ||
+                          requiresReload ||
+                          formDirty ||
+                          (
+                            operatingTarget === "CLOSED" &&
+                            closureReason.trim().length < 5
+                          )
+                        }
+                        onClick={confirmOperatingChange}
+                      >
+                        {saving
+                          ? "Đang xử lý..."
+                          : operatingTarget === "CLOSED"
+                            ? "Xác nhận đóng rạp"
+                            : "Xác nhận mở rạp"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="sc-operating-safety">
+                  <ShieldCheck size={17} />
+                  <span>
+                    Không tự động hủy vé đã mua hoặc hoàn tiền.
                   </span>
                 </div>
-              </div>
+              </section>
 
-              <div className="cinemas-actions">
-                <button
-                  onClick={() => openEdit(cinema)}
-                  disabled={busy}
-                >
-                  <Pencil size={16} />
-                  Sửa
-                </button>
+              <form onSubmit={saveCinema}>
+              <fieldset disabled={
+                saving ||
+                loading ||
+                requiresReload ||
+                Boolean(operatingTarget)
+              }>
+                <div className="sc-form-grid">
+                  {FIELDS.filter(
+                    field =>
+                      !["latitude", "longitude"].includes(field.key)
+                  ).map(field => (
+                    <label key={field.key}>
+                      {field.label}
+                      {field.required ? " *" : ""}
 
-                <button
-                  onClick={() => changeStatus(cinema)}
-                  disabled={busy}
-                  className={
-                    isActive(cinema) ? "stop" : "restart"
-                  }
-                >
-                  {isActive(cinema) ? (
-                    <Power size={16} />
-                  ) : (
-                    <RotateCcw size={16} />
-                  )}
+                      <input
+                        type={field.type || "text"}
+                        value={form[field.key]}
+                        required={field.required}
+                        maxLength={field.max}
+                        step={
+                          field.type === "number"
+                            ? "any"
+                            : undefined
+                        }
+                        onChange={event =>
+                          setForm(previous => ({
+                            ...previous,
+                            [field.key]: event.target.value
+                          }))
+                        }
+                      />
+                    </label>
+                  ))}
 
-                  {isActive(cinema) ? "Tạm ngừng" : "Mở lại"}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+                  <label className="sc-wide">
+                    Mô tả rạp
 
-      {editing && (
-        <div className="cinemas-modal-backdrop">
-          <div
-            className="cinemas-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Thông tin rạp"
-          >
-            <div className="cinemas-modal-header">
-              <h2>
-                {editing.mode === "create"
-                  ? "Thêm rạp chiếu phim"
-                  : "Chỉnh sửa rạp chiếu phim"}
-              </h2>
-
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                disabled={busy}
-                aria-label="Đóng"
-              >
-                <X size={22} />
-              </button>
-            </div>
-
-            <form onSubmit={saveCinema}>
-              <div className="cinemas-form-grid">
-                {[
-                  ["name", "Tên rạp *"],
-                  ["address", "Địa chỉ *"],
-                  ["district", "Quận / Huyện *"],
-                  ["city", "Tỉnh / Thành phố"],
-                  ["distance", "Khoảng cách hiển thị"],
-                ].map(([name, label]) => (
-                  <label
-                    key={name}
-                    className={
-                      name === "address" ? "cinemas-wide" : ""
-                    }
-                  >
-                    <span>{label}</span>
-                    <input
-                      name={name}
-                      value={form[name]}
-                      onChange={changeField}
-                      required={[
-                        "name",
-                        "address",
-                        "district",
-                      ].includes(name)}
+                    <textarea
+                      rows={5}
+                      maxLength={1000}
+                      value={form.description}
+                      onChange={event =>
+                        setForm(previous => ({
+                          ...previous,
+                          description: event.target.value
+                        }))
+                      }
                     />
                   </label>
-                ))}
+                </div>
 
-                <label>
-                  <span>Trạng thái</span>
-                  <select
-                    name="status"
-                    value={form.status}
-                    onChange={changeField}
+                <div className="sc-form-footer">
+                  <button
+                    type="submit"
+                    className="sc-button sc-primary"
+                    disabled={saving || loading}
                   >
-                    <option value="ACTIVE">
-                      Đang hoạt động
-                    </option>
-                    <option value="INACTIVE">
-                      Tạm ngừng
-                    </option>
-                  </select>
-                </label>
-              </div>
-
-              <div className="cinemas-modal-footer">
-                <button
-                  type="button"
-                  className="cinemas-secondary"
-                  onClick={() => setEditing(null)}
-                  disabled={busy}
-                >
-                  Hủy
-                </button>
-
-                <button
-                  type="submit"
-                  className="cinemas-primary"
-                  disabled={busy}
-                >
-                  <Save size={17} />
-                  {busy ? "Đang lưu..." : "Lưu rạp"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+                    <Save size={17} />
+                    {saving ? "Đang lưu..." : "Lưu thông tin"}
+                  </button>
+                </div>
+              </fieldset>
+              </form>
+            </>
+          )}
+        </section>
       )}
     </div>
   );

@@ -50,15 +50,35 @@ export async function fetchShowtimes(movieId, date) {
 /**
  * Gọi API lấy sơ đồ ghế và trạng thái đặt ghế / giữ ghế tạm
  */
-export async function fetchSeats(movieId, cinemaName, date, time, holdToken = null, room = '') {
+export async function fetchSeats(movieId, cinemaName, date, time, holdToken = null, room = '', token = null, showtimeId = null) {
   try {
     let query = `?movieId=${movieId}&cinemaName=${encodeURIComponent(cinemaName || '')}&date=${date}&time=${time}`;
     if (room) query += `&room=${encodeURIComponent(room)}`;
     if (holdToken) query += `&holdToken=${encodeURIComponent(holdToken)}`;
 
-    const res = await fetch(`${API_BASE_URL}/seats${query}`);
-    if (!res.ok) throw new Error('Không thể tải sơ đồ ghế');
+    if (showtimeId) {
+      query += `&showtimeId=${encodeURIComponent(showtimeId)}`;
+    }
+
+    const res = await fetch(`${API_BASE_URL}/seats${query}`, {
+      headers: {
+        Accept: 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      }
+    });
     const json = await res.json();
+
+    if (!res.ok || json.success !== true) {
+      const error = new Error(
+        json.message || 'Không thể tải sơ đồ ghế'
+      );
+
+      error.code = json.code;
+      error.statusCode = res.status;
+
+      throw error;
+    }
+
     return json.data;
   } catch (error) {
     console.warn('Lỗi gọi API /seats:', error.message);
@@ -70,11 +90,14 @@ export async function fetchSeats(movieId, cinemaName, date, time, holdToken = nu
  * Gọi API Giữ ghế tạm thời (Temporary Seat Hold)
  * @param {Object} payload { cinemaName, room, date, time, seats, holdToken, userId, durationSeconds }
  */
-export async function holdSeatsApi(payload) {
+export async function holdSeatsApi(payload, token = null) {
   try {
     const res = await fetch(`${API_BASE_URL}/seats/hold`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: JSON.stringify(payload),
     });
     const json = await res.json();
@@ -95,11 +118,14 @@ export async function holdSeatsApi(payload) {
  * Gọi API Giải phóng ghế giữ tạm (Release Seats)
  * @param {Object} payload { cinemaName, room, date, time, seats, holdToken }
  */
-export async function releaseSeatsApi(payload) {
+export async function releaseSeatsApi(payload, token = null) {
   try {
     const res = await fetch(`${API_BASE_URL}/seats/release`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: JSON.stringify(payload),
     });
     const json = await res.json();
@@ -469,5 +495,164 @@ export async function cancelBookingApi(bookingId, token = null) {
   } catch (error) {
     console.warn("Lỗi hủy vé:", error.message);
     throw error;
+  }
+}
+
+// ==================================================
+// SINGLE CINEMA - PUBLIC INFORMATION
+// ==================================================
+
+export async function fetchPrimaryCinema({ signal } = {}) {
+  const controller = new AbortController();
+
+  let timedOut = false;
+
+  const abortRequest = () => controller.abort();
+
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 10000);
+
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener('abort', abortRequest);
+    }
+  }
+
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/cinemas/primary`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'Cache-Control': 'no-cache',
+        },
+        signal: controller.signal,
+      }
+    );
+
+    const result = await response.json().catch(() => null);
+
+    if (!response.ok || result?.success !== true) {
+      const error = new Error(
+        'Không thể tải thông tin rạp chiếu phim.'
+      );
+
+      error.status = response.status;
+      error.code = result?.code || 'CINEMA_UNAVAILABLE';
+
+      throw error;
+    }
+
+    const data = result.data;
+
+    if (
+      !data ||
+      typeof data._id !== 'string' ||
+      !/^[a-f0-9]{24}$/i.test(data._id) ||
+      data.isPrimary !== true ||
+      data.status !== 'ACTIVE' ||
+      !['OPEN', 'CLOSED'].includes(data.operatingStatus)
+    ) {
+      throw new Error('Dữ liệu rạp không hợp lệ.');
+    }
+
+    const requiredFields = [
+      'name',
+      'address',
+      'district',
+      'city',
+    ];
+
+    for (const field of requiredFields) {
+      if (
+        typeof data[field] !== 'string' ||
+        !data[field].trim()
+      ) {
+        throw new Error('Thiếu thông tin bắt buộc của rạp.');
+      }
+    }
+
+    const optionalFields = [
+      'phone',
+      'email',
+      'openingTime',
+      'closingTime',
+      'description',
+      'closureReason',
+    ];
+
+    for (const field of optionalFields) {
+      if (typeof data[field] !== 'string') {
+        throw new Error('Thông tin rạp không hợp lệ.');
+      }
+    }
+
+    if (
+      data.operatingStatus === 'CLOSED' &&
+      data.closureReason.trim().length < 5
+    ) {
+      throw new Error('Thiếu lý do tạm ngừng hoạt động.');
+    }
+
+    return {
+      id: data._id,
+
+      latitude:
+        typeof data.latitude === 'number' &&
+        Number.isFinite(data.latitude) &&
+        data.latitude >= -90 &&
+        data.latitude <= 90 &&
+        typeof data.longitude === 'number' &&
+        Number.isFinite(data.longitude) &&
+        data.longitude >= -180 &&
+        data.longitude <= 180
+          ? data.latitude
+          : null,
+
+      longitude:
+        typeof data.latitude === 'number' &&
+        Number.isFinite(data.latitude) &&
+        data.latitude >= -90 &&
+        data.latitude <= 90 &&
+        typeof data.longitude === 'number' &&
+        Number.isFinite(data.longitude) &&
+        data.longitude >= -180 &&
+        data.longitude <= 180
+          ? data.longitude
+          : null,
+      name: data.name.trim(),
+      address: data.address.trim(),
+      district: data.district.trim(),
+      city: data.city.trim(),
+      phone: data.phone.trim(),
+      email: data.email.trim(),
+      openingTime: data.openingTime,
+      closingTime: data.closingTime,
+      description: data.description,
+      operatingStatus: data.operatingStatus,
+      closureReason:
+        data.operatingStatus === 'CLOSED'
+          ? data.closureReason
+          : '',
+    };
+  } catch (error) {
+    if (timedOut) {
+      throw new Error(
+        'Máy chủ phản hồi quá chậm. Vui lòng thử lại.'
+      );
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+
+    if (signal) {
+      signal.removeEventListener('abort', abortRequest);
+    }
   }
 }

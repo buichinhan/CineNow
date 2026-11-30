@@ -1,3 +1,60 @@
+import { releaseSeatsApi as releaseDynamicSeatsApi } from './api';
+
+let pendingDynamicRelease = null;
+
+async function releaseDynamicBookingHold(data, token) {
+  if (
+    data?.dynamicSeatLayout !== true ||
+    !data?.holdToken ||
+    !token
+  ) {
+    return;
+  }
+
+  if (
+    pendingDynamicRelease?.holdToken === data.holdToken
+  ) {
+    return pendingDynamicRelease.promise;
+  }
+
+  const operation = {
+    holdToken: data.holdToken,
+    promise: null
+  };
+
+  operation.promise = (async () => {
+    let timer;
+
+    try {
+      await Promise.race([
+        releaseDynamicSeatsApi({
+          showtimeId: data.showtimeId,
+          cinemaName: data.cinemaName || data.cinema?.name,
+          room: data.room,
+          date: data.date,
+          time: data.time,
+          holdToken: data.holdToken
+        }, token),
+        new Promise(resolve => {
+          timer = setTimeout(resolve, 8000);
+        })
+      ]);
+    } catch {
+      // Server-side expiration remains the fallback.
+    } finally {
+      clearTimeout(timer);
+
+      if (pendingDynamicRelease === operation) {
+        pendingDynamicRelease = null;
+      }
+    }
+  })();
+
+  pendingDynamicRelease = operation;
+
+  return operation.promise;
+}
+
 
 import React, { useEffect, useState } from 'react';
 import {
@@ -15,6 +72,7 @@ import Splash from './splash';
 import Login from './login';
 import Register from './register';
 import HomeScreen from './home';
+import { CinemaDetailScreen } from './components/CinemaInformation';
 import MovieDetailScreen from './movieDetail';
 import ShowtimeScreen from './showtime';
 import SeatSelectionScreen from './seatSelection';
@@ -146,6 +204,17 @@ export default function App() {
     );
   }
 
+  if (currentScreen === 'cinemaDetail') {
+    return (
+      <CinemaDetailScreen
+        onBack={() => {
+          setActiveTab('home');
+          setCurrentScreen('home');
+        }}
+      />
+    );
+  }
+
   if (currentScreen === 'movieDetail') {
     return (
       <MovieDetailScreen
@@ -181,6 +250,7 @@ export default function App() {
   if (currentScreen === 'seatSelection') {
     return (
       <SeatSelectionScreen
+          token={token}
         movie={selectedMovie}
         bookingData={selectedBooking}
         user={user}
@@ -206,7 +276,24 @@ export default function App() {
         selectedSeats={selectedBooking?.selectedSeats || []}
         seatTotal={selectedBooking?.seatTotal || 0}
         user={user}
-        onBack={() => setCurrentScreen('seatSelection')}
+        onBack={async () => {
+          await releaseDynamicBookingHold(selectedBooking, token);
+
+          setSelectedBooking(prev => prev?.dynamicSeatLayout === true
+            ? {
+                ...prev,
+                holdToken: null,
+                holdExpiresAt: null,
+                dynamicSeatLayout: false,
+                selectedSeats: [],
+                seats: [],
+                seatTotal: 0
+              }
+            : prev
+          );
+
+          setCurrentScreen('seatSelection');
+        }}
         onContinueToCheckout={(concessionsData) => {
           setSelectedBooking((prev) => ({
             ...prev,
@@ -239,7 +326,22 @@ export default function App() {
             setCurrentScreen('home');
           }
         }}
-        onNavigateToVoucherList={() => {
+        onNavigateToVoucherList={async () => {
+          await releaseDynamicBookingHold(selectedBooking, token);
+
+          setSelectedBooking(prev => prev?.dynamicSeatLayout === true
+            ? {
+                ...prev,
+                holdToken: null,
+                holdExpiresAt: null,
+                dynamicSeatLayout: false,
+                selectedSeats: [],
+                seats: [],
+                seatTotal: 0
+              }
+            : prev
+          );
+
           setCurrentScreen('home');
           setActiveTab('vouchers');
         }}
@@ -268,6 +370,9 @@ export default function App() {
               onQuickBooking={(movie) => {
                 setSelectedMovie(movie);
                 setCurrentScreen('showtime');
+              }}
+              onOpenCinema={() => {
+                setCurrentScreen('cinemaDetail');
               }}
               onLogout={handleLogout}
             />
