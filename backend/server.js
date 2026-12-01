@@ -1484,6 +1484,24 @@ if (!Number.isSafeInteger(subtotal)) {
     // 5. TÍNH TỔNG TIỀN THANH TOÁN CUỐI CÙNG & ĐIỂM TÍCH LŨY
     const finalTotalPrice = Math.max(0, remainingAfterVoucher - pointsDiscount);
 
+    // C5G.1: Never confirm a positive-value booking
+    // through an unverified payment method.
+    const paymentPolicy = require(
+      './services/bookingPaymentPolicy'
+    ).resolveBookingPayment({
+      totalPrice: finalTotalPrice,
+      paymentMethod
+    });
+
+    if (!paymentPolicy.allowed) {
+      return res.status(400).json({
+        success: false,
+        code: paymentPolicy.code,
+        message: 'Phuong thuc hoac so tien thanh toan khong hop le. Vui long su dung SePay QR.'
+      });
+    }
+
+
     // Tích điểm: 1 điểm cho mỗi 10.000 VNĐ thanh toán thực tế
     const pointsEarned = Math.floor(finalTotalPrice / 10000);
 
@@ -1523,7 +1541,7 @@ concessions: verifiedConcessions,
       createdAt: new Date().toISOString(),
     };
 
-    if (paymentMethod === 'SePay QR' && finalTotalPrice > 0) {
+    if (paymentPolicy.mode === 'SEPAY_PENDING') {
       const reference =
         `CN${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
       const bookingId = new mongoose.Types.ObjectId();
