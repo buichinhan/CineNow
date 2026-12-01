@@ -7,6 +7,7 @@ const crypto = require('crypto');
 
 const Movie = require('./models/Movie');
 const Cinema = require('./models/Cinema');
+const Showtime = require('./models/Showtime');
 
 const {
   requireCinemaOpen
@@ -594,6 +595,7 @@ app.use('/api/auth', (req, res, next) => {
 // ====================== MOVIE ROUTES ======================
 
 app.use('/api/movies', movieRoutes);
+app.use('/api/movie-reviews', require('./routes/movieReviewRoutes'));
 
 // ====================== SHOWTIME ROUTES ======================
 // Tích hợp router suất chiếu từ nhánh main.
@@ -1508,7 +1510,51 @@ if (!Number.isSafeInteger(subtotal)) {
 
     const bookingCode = `CN-${Math.floor(100000 + Math.random() * 900000)}`;
 
+    let reviewScreeningIdentity = req.dynamicScreeningIdentity
+      ? {
+          showtimeId: req.dynamicScreeningIdentity.showtimeId,
+          movieId: req.dynamicScreeningIdentity.movieId,
+        }
+      : null;
+
+    if (!reviewScreeningIdentity && mongoose.connection.readyState === 1) {
+      try {
+        const cleanTitle = String(movieTitle || '').trim();
+        const escapedTitle = cleanTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const matchingShowtimes = cleanTitle
+          ? await Showtime.find({
+              movieTitle: new RegExp(`^${escapedTitle}$`, 'i'),
+              date: date || '16.10.2026',
+              startTime: time || '19:00',
+              cinemaName: cinemaName || 'CineNow Landmark 81',
+              room: room || 'PHÒNG 03',
+            })
+              .select('_id movieId')
+              .limit(2)
+              .lean()
+          : [];
+
+        if (matchingShowtimes.length === 1) {
+          reviewScreeningIdentity = {
+            showtimeId: matchingShowtimes[0]._id,
+            movieId: matchingShowtimes[0].movieId,
+          };
+        }
+      } catch (error) {
+        console.error(
+          'Failed to link booking to a showtime for reviews:',
+          error.message
+        );
+      }
+    }
+
     const newBookingData = {
+      ...(reviewScreeningIdentity
+        ? {
+            showtimeId: reviewScreeningIdentity.showtimeId,
+            movieId: reviewScreeningIdentity.movieId,
+          }
+        : {}),
       ...(dynamicSeatsEnabled() ? {
         showtimeId: req.dynamicScreeningIdentity.showtimeId,
         cinemaId: req.dynamicScreeningIdentity.cinemaId,

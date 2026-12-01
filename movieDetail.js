@@ -11,19 +11,23 @@ import {
   Alert,
 } from 'react-native';
 import { fetchMovieDetail } from './api';
+import MovieReviewsSection from './components/MovieReviewsSection';
 
 export default function MovieDetailScreen({
   movie: initialMovie,
   movieId,
+  token,
   onBack,
   onBookTicket,
 }) {
   const [movie, setMovie] = useState(initialMovie || null);
   const [loading, setLoading] = useState(!initialMovie);
   const [isFavorite, setIsFavorite] = useState(false);
+  const [reviewSummary, setReviewSummary] = useState(null);
 
   useEffect(() => {
     const id = initialMovie?._id || initialMovie?.slug || initialMovie?.id || movieId;
+    setReviewSummary(null);
     if (id) {
       fetchMovieDetail(id)
         .then((data) => {
@@ -159,8 +163,20 @@ export default function MovieDetailScreen({
 
           {/* Rating */}
           <View style={styles.ratingRow}>
-            <Text style={styles.ratingScore}>⭐ {currentMovie.rating || '8.8'}/10</Text>
-            <Text style={styles.voteCount}>{currentMovie.votes || '1.248 đánh giá'}</Text>
+            <Text style={styles.ratingScore}>
+              {reviewSummary === null
+                ? 'Đang tải đánh giá...'
+                : reviewSummary.failed
+                  ? 'Không tải được đánh giá'
+                  : reviewSummary.count > 0
+                    ? `⭐ ${reviewSummary.average}/5`
+                    : 'Chưa có đánh giá'}
+            </Text>
+            {!!reviewSummary?.count && !reviewSummary.failed && (
+              <Text style={styles.voteCount}>
+                {reviewSummary.count} đánh giá
+              </Text>
+            )}
           </View>
 
           {/* Genre and Duration */}
@@ -187,6 +203,12 @@ export default function MovieDetailScreen({
           {/* Nội dung phim */}
           <Text style={styles.synopsisHeader}>Nội dung phim</Text>
           <Text style={styles.synopsisText}>{currentMovie.description}</Text>
+
+          <MovieReviewsSection
+            movieId={currentMovie._id}
+            token={token}
+            onSummaryChange={setReviewSummary}
+          />
 
           {/* Tech Badges */}
           <View style={styles.techBoxesRow}>

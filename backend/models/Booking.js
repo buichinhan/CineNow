@@ -15,6 +15,10 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    movieId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Movie',
+    },
     poster: {
       type: String,
       default: '',

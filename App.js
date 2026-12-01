@@ -219,6 +219,7 @@ export default function App() {
     return (
       <MovieDetailScreen
         movie={selectedMovie}
+        token={token}
         onBack={() => setCurrentScreen('home')}
         onBookTicket={(movie) => {
           setSelectedMovie(movie);
@@ -380,6 +381,7 @@ export default function App() {
 
           {activeTab === 'movies' && (
             <MovieCatalogScreen
+              token={token}
               onSelectShowtime={(showtimeInfo) => {
                 setSelectedMovie(
                   showtimeInfo.movie || showtimeInfo

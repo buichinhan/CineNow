@@ -31,6 +31,50 @@ export async function fetchMovieDetail(movieId) {
   }
 }
 
+async function requestMovieReview(path, options = {}) {
+  const res = await fetch(`${API_BASE_URL}/movie-reviews${path}`, options);
+  const json = await res.json();
+
+  if (!res.ok || json.success !== true) {
+    throw new Error(json.message || 'Không thể xử lý đánh giá phim.');
+  }
+
+  return json.data;
+}
+
+export async function fetchMovieReviews(movieId, page = 1) {
+  return requestMovieReview(
+    `/${encodeURIComponent(movieId)}?page=${page}`,
+    { headers: { Accept: 'application/json' } }
+  );
+}
+
+export async function fetchMovieReviewEligibility(movieId, token) {
+  return requestMovieReview(
+    `/${encodeURIComponent(movieId)}/eligibility`,
+    {
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+    }
+  );
+}
+
+export async function saveMovieReview(movieId, token, review) {
+  return requestMovieReview(
+    `/${encodeURIComponent(movieId)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(review),
+    }
+  );
+}
+
 /**
  * Gọi API lấy danh sách suất chiếu theo ngày (cho giao diện đặt vé)
  */

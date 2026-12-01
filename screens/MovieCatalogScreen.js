@@ -31,7 +31,7 @@ const FORMATS = ['Tất cả', '2D', '3D', 'IMAX'];
 
 const AGE_RATINGS = ['Tất cả', 'P', 'K', 'T13', 'T16', 'T18'];
 
-export default function MovieCatalogScreen({ onSelectShowtime }) {
+export default function MovieCatalogScreen({ onSelectShowtime, token }) {
   // 1. Quản lý Tab: Phim đang chiếu (NOW_SHOWING) | Phim sắp chiếu (COMING_SOON)
   const [activeTab, setActiveTab] = useState('NOW_SHOWING');
 
@@ -322,6 +322,7 @@ export default function MovieCatalogScreen({ onSelectShowtime }) {
       <MovieDetailModal
         visible={!!selectedMovieForDetail}
         movie={selectedMovieForDetail}
+        token={token}
         onClose={() => setSelectedMovieForDetail(null)}
         onBookNow={(m) => setSelectedMovieForBooking(m)}
       />

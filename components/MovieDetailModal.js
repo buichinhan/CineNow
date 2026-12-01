@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   View,
@@ -10,6 +10,7 @@ import {
   Dimensions,
   StatusBar,
 } from 'react-native';
+import MovieReviewsSection from './MovieReviewsSection';
 
 const { width, height } = Dimensions.get('window');
 
@@ -30,7 +31,19 @@ const getAgeRatingColor = (rating) => {
   }
 };
 
-export default function MovieDetailModal({ visible, movie, onClose, onBookNow }) {
+export default function MovieDetailModal({
+  visible,
+  movie,
+  token,
+  onClose,
+  onBookNow,
+}) {
+  const [reviewSummary, setReviewSummary] = useState(null);
+
+  useEffect(() => {
+    setReviewSummary(null);
+  }, [movie?._id]);
+
   if (!movie) return null;
 
   const ageBgColor = getAgeRatingColor(movie.ageRating);
@@ -78,8 +91,14 @@ export default function MovieDetailModal({ visible, movie, onClose, onBookNow })
             <View style={styles.statsRow}>
               <View style={styles.ratingBadge}>
                 <Text style={styles.starIcon}>★</Text>
-                <Text style={styles.ratingText}>{movie.rating ? movie.rating.toFixed(1) : '8.0'}</Text>
-                <Text style={styles.ratingMax}>/10</Text>
+                <Text style={styles.ratingText}>
+                  {reviewSummary?.failed
+                    ? '—'
+                    : reviewSummary?.count
+                      ? reviewSummary.average.toFixed(1)
+                      : '—'}
+                </Text>
+                <Text style={styles.ratingMax}>/5</Text>
               </View>
 
               <View style={styles.statChip}>
@@ -141,6 +160,12 @@ export default function MovieDetailModal({ visible, movie, onClose, onBookNow })
             {/* TÓM TẮT NỘI DUNG */}
             <Text style={styles.sectionTitle}>Nội Dung Phim</Text>
             <Text style={styles.synopsisText}>{movie.synopsis || 'Đang cập nhật nội dung...'}</Text>
+
+            <MovieReviewsSection
+              movieId={movie._id}
+              token={token}
+              onSummaryChange={setReviewSummary}
+            />
           </View>
         </ScrollView>
 
