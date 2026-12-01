@@ -2,12 +2,44 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const Cinema = require("../models/Cinema");
-const ScreeningRoom = require("../models/ScreeningRoom");
 const Showtime = require("../models/Showtime");
 const { requireAuth, requireAdmin } = require("../middleware/adminAuth");
 
 const router = express.Router();
 const adminOnly = [requireAuth, requireAdmin];
+
+router.use(require("./primaryCinemaRoutes"));
+router.use(require("./primaryRoomRoutes"));
+
+async function requireLegacyCinemaWrites(req, res, next) {
+  try {
+    const primaryExists = await Cinema.exists({
+      isPrimary: true,
+    });
+
+    if (primaryExists) {
+      return res.status(409).json({
+        success: false,
+        code: "LEGACY_CINEMA_WRITE_DISABLED",
+        message: "Cinema management is restricted to the primary cinema API.",
+      });
+    }
+
+    return next();
+  } catch (error) {
+    console.error(
+      "[legacy-cinema-write-guard]",
+      error.name
+    );
+
+    return res.status(503).json({
+      success: false,
+      code: "CINEMA_STATE_UNAVAILABLE",
+      message: "Unable to verify cinema configuration.",
+    });
+  }
+}
+
 
 const isActive = (cinema) => cinema.status !== "INACTIVE";
 
@@ -76,7 +108,7 @@ router.get("/manage/all", adminOnly, async (req, res) => {
 });
 
 // Thêm rạp
-router.post("/", adminOnly, async (req, res) => {
+router.post("/", adminOnly, requireLegacyCinemaWrites, async (req, res) => {
   try {
     const errors = validateCinema(req.body);
 
@@ -103,7 +135,7 @@ router.post("/", adminOnly, async (req, res) => {
 });
 
 // Chỉnh sửa rạp
-router.put("/:id", adminOnly, async (req, res) => {
+router.put("/:id", adminOnly, requireLegacyCinemaWrites, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({
@@ -127,13 +159,6 @@ router.put("/:id", adminOnly, async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Không tìm thấy rạp.",
-      });
-    }
-
-    if (cinema.isDefault && req.body.status === "INACTIVE") {
-      return res.status(409).json({
-        success: false,
-        message: "Hãy chọn rạp cố định khác trước khi tạm ngừng rạp này.",
       });
     }
 
@@ -170,60 +195,8 @@ router.put("/:id", adminOnly, async (req, res) => {
   }
 });
 
-router.patch("/:id/default", adminOnly, async (req, res) => {
-  try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({
-        success: false,
-        message: "ID rạp không hợp lệ.",
-      });
-    }
-
-    const cinema = await Cinema.findById(req.params.id);
-    if (!cinema) {
-      return res.status(404).json({
-        success: false,
-        message: "Không tìm thấy rạp.",
-      });
-    }
-
-    if (!isActive(cinema)) {
-      return res.status(409).json({
-        success: false,
-        message: "Chỉ có thể đặt rạp đang hoạt động làm rạp cố định.",
-      });
-    }
-
-    if (cinema.isDefault) {
-      return res.json({
-        success: true,
-        message: `"${cinema.name}" đã là rạp cố định.`,
-        data: cinema,
-      });
-    }
-
-    await Cinema.updateMany(
-      { isDefault: true },
-      { $set: { isDefault: false } }
-    );
-    cinema.isDefault = true;
-    await cinema.save();
-
-    return res.json({
-      success: true,
-      message: `Đã đặt "${cinema.name}" làm rạp cố định.`,
-      data: cinema,
-    });
-  } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: "Không thể đặt rạp cố định.",
-    });
-  }
-});
-
 // Ngừng hoạt động / Mở lại
-router.patch("/:id/status", adminOnly, async (req, res) => {
+router.patch("/:id/status", adminOnly, requireLegacyCinemaWrites, async (req, res) => {
   try {
     const { status } = req.body;
 
@@ -238,21 +211,6 @@ router.patch("/:id/status", adminOnly, async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "ID rạp không hợp lệ.",
-      });
-    }
-
-    const currentCinema = await Cinema.findById(req.params.id);
-    if (!currentCinema) {
-      return res.status(404).json({
-        success: false,
-        message: "Không tìm thấy rạp.",
-      });
-    }
-
-    if (status === "INACTIVE" && currentCinema.isDefault) {
-      return res.status(409).json({
-        success: false,
-        message: "Hãy chọn rạp cố định khác trước khi tạm ngừng rạp này.",
       });
     }
 
@@ -286,7 +244,7 @@ router.patch("/:id/status", adminOnly, async (req, res) => {
 });
 
 // Xóa rạp: chỉ cho phép khi không còn suất chiếu liên kết.
-router.delete("/:id", adminOnly, async (req, res) => {
+router.delete("/:id", adminOnly, requireLegacyCinemaWrites, async (req, res) => {
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({
@@ -308,18 +266,6 @@ router.delete("/:id", adminOnly, async (req, res) => {
       return res.status(409).json({
         success: false,
         message: "Hãy ngừng hoạt động rạp trước khi xóa.",
-      });
-    }
-
-    const roomCount = await ScreeningRoom.countDocuments({
-      cinemaId: cinema._id,
-    });
-
-    if (roomCount > 0) {
-      return res.status(409).json({
-        success: false,
-        message:
-          "Rạp còn phòng chiếu. Hãy xóa các phòng chiếu trước khi xóa rạp.",
       });
     }
 

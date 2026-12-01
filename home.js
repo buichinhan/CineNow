@@ -13,14 +13,17 @@ import {
   RefreshControl,
 } from 'react-native';
 import { fetchHomeData } from './api';
+import { CinemaHomeCard } from './components/CinemaInformation';
 
 export default function HomeScreen({
   user,
   onSelectMovie,
   onQuickBooking,
   onLogout,
+  onOpenCinema,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [cinemaRefreshKey, setCinemaRefreshKey] = useState(0);
 
   const [showAccountModal, setShowAccountModal] = useState(false);
 
@@ -59,6 +62,7 @@ export default function HomeScreen({
 
   const onRefresh = () => {
     setRefreshing(true);
+    setCinemaRefreshKey(previous => previous + 1);
     loadData();
   };
 
@@ -229,6 +233,7 @@ export default function HomeScreen({
               ))}
             </ScrollView>
 
+
             {/* Section: Phim sắp chiếu */}
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Phim sắp chiếu</Text>
@@ -264,32 +269,12 @@ export default function HomeScreen({
               </View>
             ))}
 
-            {/* Section: Rạp gần bạn */}
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Rạp gần bạn</Text>
-              <TouchableOpacity activeOpacity={0.7}>
-                <Text style={styles.viewAllText}>Bản đồ</Text>
-              </TouchableOpacity>
-            </View>
 
-            {(homeData.nearbyCinemas || []).map((cinema, idx) => (
-              <TouchableOpacity
-                key={cinema._id || cinema.id || `cin_${idx}`}
-                style={styles.cinemaCard}
-                activeOpacity={0.85}
-              >
-                <View style={styles.cinemaIconBox}>
-                  <Text style={styles.cinemaBuildingIcon}>🏛️</Text>
-                </View>
-                <View style={styles.cinemaInfo}>
-                  <Text style={styles.cinemaName}>{cinema.name}</Text>
-                  <Text style={styles.cinemaAddress}>
-                    {cinema.district} • Cách {cinema.distance}
-                  </Text>
-                </View>
-                <Text style={styles.navigateArrow}>➤</Text>
-              </TouchableOpacity>
-            ))}
+
+            <CinemaHomeCard
+              onOpen={onOpenCinema}
+              refreshKey={cinemaRefreshKey}
+            />
           </>
         )}
 

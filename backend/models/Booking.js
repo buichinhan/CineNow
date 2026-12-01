@@ -19,6 +19,19 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    // Stable identities. Existing display fields remain snapshots.
+    cinemaId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Cinema',
+    },
+    roomId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Room',
+    },
+    showtimeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Showtime',
+    },
     cinemaName: {
       type: String,
       required: true,

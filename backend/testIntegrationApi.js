@@ -1,3 +1,198 @@
+/* C5F2B_HTTP_REGRESSION */
+if (process.argv.includes("--safety-regression")) {
+  const assert = require("node:assert/strict");
+  const http = require("node:http");
+  const crypto = require("node:crypto");
+
+  process.env.NODE_ENV = "test";
+  process.env.MONGODB_URI = "mongodb://127.0.0.1:1/cinenow_blocked";
+  process.env.MONGODB_ATLAS_URI = process.env.MONGODB_URI;
+  process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex");
+  process.env.CINENOW_SINGLE_CINEMA_DEV = "false";
+  process.env.CINENOW_SINGLE_CINEMA_PRODUCTION = "false";
+  process.env.CINENOW_PRODUCTION_WRITE_GATE = "false";
+  process.env.CINENOW_PAYMENT_MAINTENANCE = "false";
+  process.env.SEPAY_PAYMENTS_ENABLED = "false";
+
+  const mongoose = require("mongoose");
+
+  mongoose.connect = async () => {
+    throw new Error("DATABASE_CONNECTION_BLOCKED");
+  };
+
+  const app = require("./server");
+
+  async function run() {
+    const server = http.createServer(app);
+
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+
+    const base = "http://127.0.0.1:" + server.address().port;
+    let passed = 0;
+
+    async function check(name, path, expected, options = {}, code) {
+      const response = await fetch(base + path, {
+        ...options,
+        signal: AbortSignal.timeout(5000)
+      });
+
+      const body = await response.json();
+
+      assert.equal(response.status, expected, name);
+      assert.equal(body.success, expected < 400, name);
+
+      if (code) {
+        assert.equal(body.code, code, name);
+      }
+
+      passed++;
+      console.log("[PASS]", name);
+
+      return body;
+    }
+
+    const post = {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: "{}"
+    };
+
+    try {
+      await check("Disconnected health", "/api/health", 503);
+
+      const concessions = await check(
+        "Concessions catalog",
+        "/api/concessions",
+        200
+      );
+
+      assert.ok(Array.isArray(concessions.data));
+      assert.ok(concessions.data.length > 0);
+      assert.equal(concessions.count, concessions.data.length);
+
+      for (const category of new Set(
+        concessions.data.map(item => item.category)
+      )) {
+        assert.equal(typeof category, "string");
+
+        const filtered = await check(
+          "Concessions category " + category,
+          "/api/concessions?category=" +
+            encodeURIComponent(category),
+          200
+        );
+
+        assert.ok(filtered.data.length > 0);
+        assert.ok(filtered.data.every(
+          item => item.category === category
+        ));
+      }
+
+      await check(
+        "Booking history requires authentication",
+        "/api/bookings",
+        401
+      );
+
+      await check(
+        "Booking creation requires database",
+        "/api/bookings",
+        503,
+        post
+      );
+
+      process.env.CINENOW_SINGLE_CINEMA_DEV = "true";
+
+      await check(
+        "Single Cinema readiness lock",
+        "/api/concessions",
+        503,
+        {},
+        "SINGLE_CINEMA_NOT_READY"
+      );
+
+      await check(
+        "Unready booking blocked",
+        "/api/bookings",
+        503,
+        post,
+        "SINGLE_CINEMA_NOT_READY"
+      );
+
+      await check(
+        "Unready seat hold blocked",
+        "/api/seats/hold",
+        503,
+        post,
+        "SINGLE_CINEMA_NOT_READY"
+      );
+
+      process.env.CINENOW_SINGLE_CINEMA_DEV = "false";
+      process.env.NODE_ENV = "production";
+
+      await check(
+        "Production without configuration locked",
+        "/api/concessions",
+        503,
+        {},
+        "SINGLE_CINEMA_NOT_READY"
+      );
+
+      process.env.CINENOW_PAYMENT_MAINTENANCE = "true";
+
+      await check(
+        "Maintenance blocks booking",
+        "/api/bookings",
+        503,
+        post,
+        "SYSTEM_MAINTENANCE"
+      );
+
+      await check(
+        "Maintenance blocks webhook",
+        "/api/payments/sepay/webhook",
+        503,
+        post,
+        "SYSTEM_MAINTENANCE"
+      );
+
+      await check(
+        "Maintenance blocks seat hold",
+        "/api/seats/hold",
+        503,
+        post,
+        "SYSTEM_MAINTENANCE"
+      );
+
+      await check(
+        "Maintenance health not ready",
+        "/api/health",
+        503
+      );
+
+      assert.equal(mongoose.connection.readyState, 0);
+
+      console.log("HTTP SAFETY TESTS:", passed + "/" + passed);
+      console.log("DATABASE CONNECTION: NONE");
+      console.log("RESULT: PASS");
+
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+
+  run().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+
+} else {
 /**
  * TEST INTEGRATION API: KIỂM THỬ TÍCH HỢP BẮP NƯỚC (CONCESSIONS) VÀ LỊCH CHIẾU XUNG ĐỘT
  * Chạy lệnh: node backend/testIntegrationApi.js
@@ -180,3 +375,5 @@ async function runTests() {
 }
 
 runTests();
+
+}

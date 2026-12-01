@@ -27,37 +27,52 @@ function getOrCreateScreeningLayout(
   initialLayout,
   bookedSeatsList = null
 ) {
+  // Dynamic room layout: rebuild from authoritative room data.
+  if (initialLayout?.roomId && Array.isArray(bookedSeatsList)) {
+    const freshLayout = JSON.parse(JSON.stringify(initialLayout));
+    const seatMap = new Map();
+    const bookedSet = new Set(bookedSeatsList);
+    const now = Date.now();
+
+    for (const row of freshLayout.rows) {
+      for (const seat of row.seats) {
+        seatMap.set(seat.id, seat);
+      }
+    }
+
+    // Restore valid temporary holds.
+    for (const [token, hold] of activeHolds.entries()) {
+      if (
+        hold.screeningKey !== screeningKey ||
+        hold.expiresAt <= now
+      ) {
+        continue;
+      }
+
+      for (const id of hold.seats) {
+        const seat = seatMap.get(id);
+
+        if (
+          seat &&
+          seat.status === 'available' &&
+          !bookedSet.has(id)
+        ) {
+          seat.status = 'holding';
+          seat.heldByToken = token;
+          seat.holdExpiresAt = hold.expiresAt;
+        }
+      }
+    }
+
+    screeningLayouts.set(screeningKey, freshLayout);
+  }
+
   if (!screeningLayouts.has(screeningKey)) {
     const layout = JSON.parse(JSON.stringify(initialLayout));
     screeningLayouts.set(screeningKey, layout);
   }
 
   const layout = screeningLayouts.get(screeningKey);
-
-  if (Array.isArray(initialLayout?.rows) && Array.isArray(layout?.rows)) {
-    const configuredSeats = new Map(
-      initialLayout.rows.flatMap((row) =>
-        (row.seats || []).map((seat) => [seat.id, seat])
-      )
-    );
-
-    layout.rows.forEach((row) => {
-      row.seats.forEach((seat) => {
-        const configuredSeat = configuredSeats.get(seat.id);
-        if (!configuredSeat) return;
-
-        seat.isEnabled =
-          configuredSeat.isEnabled !== false &&
-          configuredSeat.status !== 'unavailable';
-
-        if (!seat.isEnabled && seat.status === 'available') {
-          seat.status = 'unavailable';
-        } else if (seat.isEnabled && seat.status === 'unavailable') {
-          seat.status = 'available';
-        }
-      });
-    });
-  }
 
   // Chỉ đồng bộ khi có danh sách ghế đã đặt được truyền vào.
   // null nghĩa là không có dữ liệu mới để đồng bộ.
@@ -71,9 +86,7 @@ function getOrCreateScreeningLayout(
           delete seat.heldByToken;
           delete seat.holdExpiresAt;
         } else if (seat.status === 'booked') {
-          seat.status = seat.isEnabled === false
-            ? 'unavailable'
-            : 'available';
+          seat.status = 'available';
         }
       });
     });
@@ -97,9 +110,7 @@ function cleanupExpiredHolds() {
         layout.rows.forEach((row) => {
           row.seats.forEach((seat) => {
             if (hold.seats.includes(seat.id) && seat.status === 'holding') {
-              seat.status = seat.isEnabled === false
-                ? 'unavailable'
-                : 'available';
+              seat.status = 'available';
               delete seat.heldByToken;
               delete seat.holdExpiresAt;
               releasedCount++;
@@ -128,7 +139,7 @@ function holdSeats({
   userId = null,
   durationSeconds = DEFAULT_HOLD_DURATION_SECONDS,
   initialLayout,
-  bookedSeatsList = null,
+  bookedSeatsList = [],
 }) {
   cleanupExpiredHolds();
 
@@ -150,9 +161,40 @@ function holdSeats({
     });
   });
 
+  if (initialLayout?.roomId) {
+    if (
+      seats.length > 20 ||
+      new Set(seats).size !== seats.length ||
+      !Number.isSafeInteger(durationSeconds) ||
+      durationSeconds < 1 ||
+      durationSeconds > DEFAULT_HOLD_DURATION_SECONDS
+    ) {
+      return {
+        success: false,
+        code: 'INVALID_HOLD_REQUEST',
+        message: 'Invalid seat hold request.',
+      };
+    }
+
+    if (holdToken) {
+      const previousHold = activeHolds.get(holdToken);
+
+      if (
+        !previousHold ||
+        previousHold.screeningKey !== screeningKey ||
+        previousHold.userId !== userId
+      ) {
+        return {
+          success: false,
+          code: 'INVALID_HOLD_TOKEN',
+          message: 'Seat hold token is invalid or expired.',
+        };
+      }
+    }
+  }
+
   const bookedConflicts = [];
   const heldConflicts = [];
-  const unavailableConflicts = [];
   const validSeats = [];
 
   for (const seatId of seats) {
@@ -165,9 +207,15 @@ function holdSeats({
       };
     }
 
-    if (seat.isEnabled === false || seat.status === 'unavailable') {
-      unavailableConflicts.push(seatId);
-      continue;
+    if (
+      initialLayout?.roomId &&
+      !['available', 'holding', 'booked'].includes(seat.status)
+    ) {
+      return {
+        success: false,
+        code: 'SEAT_NOT_AVAILABLE',
+        message: `Seat ${seatId} is not available.`,
+      };
     }
 
     if (seat.status === 'booked') {
@@ -186,15 +234,6 @@ function holdSeats({
     }
 
     validSeats.push(seat);
-  }
-
-  if (unavailableConflicts.length > 0) {
-    return {
-      success: false,
-      code: 'SEAT_UNAVAILABLE',
-      message: `Ghế [${unavailableConflicts.join(', ')}] hiện không thể đặt.`,
-      conflictingSeats: unavailableConflicts,
-    };
   }
 
   // 1. Kiểm tra xung đột ghế đã đặt
@@ -219,7 +258,11 @@ function holdSeats({
 
   // 3. Khóa giữ ghế thành công!
   const now = Date.now();
-  const token = holdToken || `hold_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
+  const token = holdToken || (
+    initialLayout?.roomId
+      ? `hold_${require('node:crypto').randomUUID()}`
+      : `hold_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`
+  );
   const expiresAt = now + durationSeconds * 1000;
 
   // Nếu người dùng trước đó đang giữ các ghế khác cùng screening, giải phóng những ghế không còn chọn
@@ -229,9 +272,7 @@ function holdSeats({
       if (!seats.includes(oldSeatId)) {
         const oldSeat = seatMap.get(oldSeatId);
         if (oldSeat && oldSeat.status === 'holding' && oldSeat.heldByToken === token) {
-          oldSeat.status = oldSeat.isEnabled === false
-            ? 'unavailable'
-            : 'available';
+          oldSeat.status = 'available';
           delete oldSeat.heldByToken;
           delete oldSeat.holdExpiresAt;
         }
@@ -279,15 +320,7 @@ function holdSeats({
  * 5. Giải phóng ghế giữ tạm (Release Seats)
  * Khi người dùng bấm bỏ chọn ghế, nhấn nút Back hoặc hủy phiên đặt
  */
-function releaseSeats({
-  cinemaName,
-  room,
-  date,
-  time,
-  seats = null,
-  holdToken,
-  initialLayout,
-}) {
+function releaseSeats({ cinemaName, room, date, time, seats = null, holdToken }) {
   cleanupExpiredHolds();
 
   if (!holdToken) {
@@ -300,10 +333,7 @@ function releaseSeats({
   }
 
   const screeningKey = getScreeningKey({ cinemaName, room, date, time });
-  const layout = getOrCreateScreeningLayout(
-    screeningKey || hold.screeningKey,
-    initialLayout
-  );
+  const layout = screeningLayouts.get(screeningKey || hold.screeningKey);
 
   const releasedList = [];
 
@@ -313,9 +343,7 @@ function releaseSeats({
     layout.rows.forEach((row) => {
       row.seats.forEach((seat) => {
         if (seatsToRelease.includes(seat.id) && seat.heldByToken === holdToken) {
-          seat.status = seat.isEnabled === false
-            ? 'unavailable'
-            : 'available';
+          seat.status = 'available';
           delete seat.heldByToken;
           delete seat.holdExpiresAt;
           releasedList.push(seat.id);
@@ -379,7 +407,7 @@ function getSeatsWithHoldStatus({
   time = '19:00',
   holdToken = null,
   initialLayout,
-  bookedSeatsList = null,
+  bookedSeatsList = [],
 }) {
   cleanupExpiredHolds();
 
@@ -403,6 +431,12 @@ function getSeatsWithHoldStatus({
 
   // Clone layout và gắn cờ isMine cho các ghế do client này giữ
   const publicLayout = {
+    ...(layout.roomId ? {
+      roomId: layout.roomId,
+      capacity: layout.capacity,
+      availableCapacity: layout.availableCapacity,
+      totalSeats: layout.totalSeats,
+    } : {}),
     rows: layout.rows.map((row) => ({
       ...row,
       seats: row.seats.map((seat) => {
@@ -414,7 +448,13 @@ function getSeatsWithHoldStatus({
           number: seat.number,
           status: seat.status,
           isDouble: Boolean(seat.isDouble),
-          isEnabled: seat.isEnabled !== false,
+          ...(layout.roomId ? {
+            type: seat.type,
+            column: seat.column,
+            span: seat.span,
+            priceModifier: seat.priceModifier,
+            price: seat.price,
+          } : {}),
           isMine,
         };
       }),
@@ -456,7 +496,49 @@ if (typeof setInterval !== 'undefined') {
   }
 }
 
+function hasActiveRoomHolds({
+  cinemaName,
+  roomNames,
+  readOnly = false
+}) {
+  if (
+    typeof cinemaName !== 'string' ||
+    !cinemaName.trim() ||
+    !Array.isArray(roomNames) ||
+    roomNames.length === 0 ||
+    roomNames.some(name =>
+      typeof name !== 'string' || !name.trim()
+    )
+  ) {
+    throw new TypeError('Invalid room identity.');
+  }
+
+  if (!readOnly) cleanupExpiredHolds();
+
+  const normalize = value =>
+    String(value ?? '').trim().toLowerCase();
+
+  const cinema = normalize(cinemaName);
+  const rooms = new Set(roomNames.map(normalize));
+  const now = Date.now();
+
+  for (const hold of activeHolds.values()) {
+    if (
+      normalize(hold.cinemaName) === cinema &&
+      rooms.has(normalize(hold.room)) &&
+      hold.expiresAt > now &&
+      Array.isArray(hold.seats) &&
+      hold.seats.length > 0
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 module.exports = {
+  hasActiveRoomHolds,
   DEFAULT_HOLD_DURATION_SECONDS,
   getScreeningKey,
   getOrCreateScreeningLayout,
@@ -467,3 +549,82 @@ module.exports = {
   getSeatsWithHoldStatus,
   resetAllHolds,
 };
+
+
+function assertHoldOwnership({
+  cinemaName,
+  room,
+  date,
+  time,
+  holdToken,
+  userId,
+  seats = null
+}) {
+  cleanupExpiredHolds();
+
+  function fail(statusCode, code, message) {
+    const error = new Error(message);
+    error.statusCode = statusCode;
+    error.code = code;
+    throw error;
+  }
+
+  if (
+    typeof userId !== 'string' ||
+    !/^[a-f0-9]{24}$/i.test(userId)
+  ) {
+    fail(401, 'AUTH_REQUIRED', 'Ban can dang nhap.');
+  }
+
+  if (
+    typeof holdToken !== 'string' ||
+    !/^hold_[a-f0-9-]{36}$/i.test(holdToken)
+  ) {
+    fail(400, 'INVALID_HOLD_TOKEN', 'Ma giu ghe khong hop le.');
+  }
+
+  const hold = activeHolds.get(holdToken);
+
+  if (!hold || hold.expiresAt <= Date.now()) {
+    fail(409, 'HOLD_EXPIRED', 'Phien giu ghe da het han.');
+  }
+
+  if (String(hold.userId) !== userId) {
+    fail(403, 'HOLD_ACCESS_DENIED', 'Khong co quyen su dung ma giu ghe.');
+  }
+
+  const screeningKey = getScreeningKey({
+    cinemaName,
+    room,
+    date,
+    time
+  });
+
+  if (hold.screeningKey !== screeningKey) {
+    fail(409, 'HOLD_SCREENING_MISMATCH', 'Ma giu ghe khong thuoc suat chieu.');
+  }
+
+  if (seats !== null) {
+    if (
+      !Array.isArray(seats) ||
+      seats.length < 1 ||
+      seats.length > 20 ||
+      new Set(seats).size !== seats.length ||
+      seats.some(id =>
+        typeof id !== 'string' ||
+        !hold.seats.includes(id)
+      )
+    ) {
+      fail(409, 'HOLD_SEAT_MISMATCH', 'Danh sach ghe giu khong hop le.');
+    }
+  }
+
+  return {
+    userId: String(hold.userId),
+    screeningKey: hold.screeningKey,
+    seats: [...hold.seats],
+    expiresAt: hold.expiresAt
+  };
+}
+
+module.exports.assertHoldOwnership = assertHoldOwnership;

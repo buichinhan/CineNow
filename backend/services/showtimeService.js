@@ -1,4 +1,3 @@
-const { normalizeRoomName } = require('./roomNames');
 const Movie = require('../models/Movie');
 const Cinema = require('../models/Cinema');
 const Showtime = require('../models/Showtime');
@@ -189,7 +188,7 @@ function validateCinemaAndRoomData({ cinemaName, room, date, startTime }) {
     isValid: true,
     normalized: {
       cinemaName: cinemaName.trim(),
-      room: normalizeRoomName(room),
+      room: room.trim().toUpperCase(),
       date: date.trim(),
       startTime: startTime.trim(),
     },
@@ -220,7 +219,7 @@ function detectShowtimeConflict({
   existingShowtimes = [],
 }) {
   const normalizedCinema = cinemaName.trim().toLowerCase();
-  const normalizedRoom = normalizeRoomName(room);
+  const normalizedRoom = room.trim().toUpperCase();
 
   for (const show of existingShowtimes) {
     // 1. Loại trừ chính suất chiếu đang được chỉnh sửa
@@ -246,7 +245,7 @@ function detectShowtimeConflict({
     }
 
     // 5. Kiểm tra cùng phòng chiếu
-    const showRoom = normalizeRoomName(show.room);
+    const showRoom = (show.room || '').trim().toUpperCase();
     if (showRoom !== normalizedRoom) {
       continue;
     }
@@ -333,7 +332,7 @@ function suggestNextAvailableSlot({
   excludeShowtimeId = null,
 }) {
   const normalizedCinema = cinemaName.trim().toLowerCase();
-  const normalizedRoom = normalizeRoomName(room);
+  const normalizedRoom = room.trim().toUpperCase();
   const totalOccupied = durationMinutes + bufferMinutes;
 
   // Lọc các suất chiếu cùng ngày, cùng rạp, cùng phòng và chưa bị hủy
@@ -344,7 +343,7 @@ function suggestNextAvailableSlot({
       if (show.status === 'cancelled') return false;
       if (show.date !== date) return false;
       if ((show.cinemaName || '').trim().toLowerCase() !== normalizedCinema) return false;
-      if (normalizeRoomName(show.room) !== normalizedRoom) return false;
+      if ((show.room || '').trim().toUpperCase() !== normalizedRoom) return false;
       return true;
     })
     .map((show) => {
@@ -418,14 +417,14 @@ function getRoomScheduleTimeline({
   dayEndMinutes = 1410,  // 23:30
 }) {
   const normalizedCinema = cinemaName.trim().toLowerCase();
-  const normalizedRoom = normalizeRoomName(room);
+  const normalizedRoom = room.trim().toUpperCase();
 
   const busySlots = existingShowtimes
     .filter((show) => {
       if (show.status === 'cancelled') return false;
       if (show.date !== date) return false;
       if ((show.cinemaName || '').trim().toLowerCase() !== normalizedCinema) return false;
-      if (normalizeRoomName(show.room) !== normalizedRoom) return false;
+      if ((show.room || '').trim().toUpperCase() !== normalizedRoom) return false;
       return true;
     })
     .map((show) => {
@@ -488,7 +487,7 @@ function getRoomScheduleTimeline({
 
   return {
     cinemaName: cinemaName.trim(),
-    room: normalizeRoomName(room),
+    room: room.trim().toUpperCase(),
     date,
     totalOccupiedShows: busySlots.length,
     busySlots,

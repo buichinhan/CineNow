@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,15 +11,69 @@ import {
   Alert,
 } from 'react-native';
 
-import { fetchSeats } from './api';
+import { fetchSeats, holdSeatsApi, releaseSeatsApi } from './api';
+
+function isSeatSelectable(seat) {
+  return (
+    seat?.status === 'available' ||
+    (seat?.status === 'holding' && seat?.isMine === true)
+  );
+}
+
+function getSeatPrice(seat, row) {
+  const price = Number(seat.price ?? row.price);
+  return Number.isSafeInteger(price) && price > 0 ? price : 0;
+}
+
+function buildSeatCells(row, dynamic) {
+  const seats = Array.isArray(row.seats) ? row.seats : [];
+
+  if (!dynamic) {
+    return seats.map(seat => ({ key: seat.id, seat }));
+  }
+
+  const cells = [];
+  let nextColumn = 1;
+
+  for (const seat of [...seats].sort((a, b) => a.column - b.column)) {
+    const { column, span } = seat;
+
+    if (
+      !Number.isSafeInteger(column) ||
+      column < nextColumn ||
+      ![1, 2].includes(span) ||
+      column + span - 1 > 1000
+    ) {
+      throw new Error('Vi tri ghe khong hop le.');
+    }
+
+    if (column > nextColumn) {
+      cells.push({
+        key: `gap-${nextColumn}`,
+        gap: column - nextColumn
+      });
+    }
+
+    cells.push({ key: seat.id, seat });
+    nextColumn = column + span;
+  }
+
+  return cells;
+}
 
 export default function SeatSelectionScreen({
+  token,
   movie,
   bookingData,
   onBack,
   onContinue,
 }) {
   const [loading, setLoading] = useState(true);
+  const [holding, setHolding] = useState(false);
+  const [reloadVersion, setReloadVersion] = useState(0);
+
+  const holdRequestRef = useRef(false);
+  const activeScreenRef = useRef(false);
   const [seatLayout, setSeatLayout] = useState(null);
   const [selectedSeats, setSelectedSeats] = useState([]);
   const [loadError, setLoadError] = useState('');
@@ -38,6 +92,7 @@ export default function SeatSelectionScreen({
 
   const showDate = bookingData?.date || '';
   const showTime = bookingData?.time || '';
+  const showtimeId = bookingData?.showtimeId ?? null;
 
   const movieId =
     movie?._id ||
@@ -45,6 +100,14 @@ export default function SeatSelectionScreen({
     movie?.slug ||
     bookingData?.movieId ||
     '';
+
+  useEffect(() => {
+    activeScreenRef.current = true;
+
+    return () => {
+      activeScreenRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -75,7 +138,9 @@ export default function SeatSelectionScreen({
   showDate,
   showTime,
   null,
-  roomName || 'PHÒNG 03'
+  roomName || 'PHÒNG 03',
+  token,
+  showtimeId
 );
 
         if (!active) return;
@@ -87,7 +152,31 @@ export default function SeatSelectionScreen({
           throw new Error('Sơ đồ ghế không hợp lệ.');
         }
 
-        setSeatLayout(data.seatLayout);
+        const layout = data.seatLayout;
+        const ids = new Set();
+
+        for (const row of layout.rows) {
+          if (!Array.isArray(row.seats)) {
+            throw new Error('Du lieu hang ghe khong hop le.');
+          }
+
+          buildSeatCells(row, Boolean(layout.roomId));
+
+          for (const seat of row.seats) {
+            if (
+              typeof seat.id !== 'string' ||
+              !seat.id ||
+              ids.has(seat.id) ||
+              getSeatPrice(seat, row) <= 0
+            ) {
+              throw new Error('Du lieu ghe hoac gia ve khong hop le.');
+            }
+
+            ids.add(seat.id);
+          }
+        }
+
+        setSeatLayout(layout);
       } catch (error) {
         if (!active) return;
 
@@ -112,11 +201,12 @@ export default function SeatSelectionScreen({
     return () => {
       active = false;
     };
-}, [movieId, cinemaName, roomName, showDate, showTime]);
+}, [movieId, cinemaName, roomName, showDate, showTime, token, showtimeId, reloadVersion]);
   const handleToggleSeat = (seat) => {
+    if (holdRequestRef.current) return;
     if (
       !seat?.id ||
-      seat.status !== 'available'
+      !isSeatSelectable(seat)
     ) {
       return;
     }
@@ -126,6 +216,10 @@ export default function SeatSelectionScreen({
         return previous.filter(
           (id) => id !== seat.id
         );
+      }
+
+      if (previous.length >= 10) {
+        return previous;
       }
 
       return [...previous, seat.id];
@@ -141,9 +235,9 @@ export default function SeatSelectionScreen({
       (row.seats || []).forEach((seat) => {
         if (
           selectedSeats.includes(seat.id) &&
-          seat.status === 'available'
+          isSeatSelectable(seat)
         ) {
-          total += Number(row.price || 0);
+          total += getSeatPrice(seat, row);
         }
       });
     });
@@ -153,7 +247,15 @@ export default function SeatSelectionScreen({
 
   const totalPrice = calculateTotal();
 
-  const handleConfirmBooking = () => {
+  const handleConfirmBooking = async () => {
+    if (selectedSeats.length > 10) {
+      Alert.alert(
+        'Thong bao',
+        'Moi lan dat ve chi duoc chon toi da 10 ghe.'
+      );
+      return;
+    }
+    if (holdRequestRef.current) return;
     if (loading || !seatLayout) {
       Alert.alert(
         'Thông báo',
@@ -187,7 +289,7 @@ export default function SeatSelectionScreen({
 
     seatLayout.rows.forEach((row) => {
       (row.seats || []).forEach((seat) => {
-        if (seat.status === 'available') {
+        if (isSeatSelectable(seat)) {
           availableSeats.add(seat.id);
         }
       });
@@ -235,7 +337,113 @@ export default function SeatSelectionScreen({
 };
 
     if (typeof onContinue === 'function') {
-      onContinue(bookingSummary);
+
+      // Preserve the existing legacy booking flow.
+      if (!seatLayout.roomId) {
+        onContinue(bookingSummary);
+        return;
+      }
+
+      if (
+        !token ||
+        typeof showtimeId !== 'string' ||
+        !/^[a-f0-9]{24}$/i.test(showtimeId)
+      ) {
+        Alert.alert(
+          'Thong bao',
+          'Phien dang nhap hoac suat chieu khong hop le.'
+        );
+        return;
+      }
+
+      const payload = {
+        showtimeId,
+        movieId,
+        cinemaName,
+        room: roomName,
+        date: showDate,
+        time: showTime,
+        seats: [...selectedSeats],
+        durationSeconds: 300
+      };
+
+      holdRequestRef.current = true;
+      setHolding(true);
+
+      let acquiredToken = null;
+
+      try {
+        const result = await holdSeatsApi(payload, token);
+        const hold = result?.data;
+
+        if (
+          result?.success !== true ||
+          typeof hold?.holdToken !== 'string'
+        ) {
+          throw new Error(
+            result?.message || 'Khong the giu ghe.'
+          );
+        }
+
+        acquiredToken = hold.holdToken;
+
+        if (
+          !Number.isSafeInteger(hold.expiresAt) ||
+          hold.expiresAt <= Date.now() ||
+          !Array.isArray(hold.seats) ||
+          hold.seats.length !== payload.seats.length ||
+          new Set(hold.seats).size !== payload.seats.length ||
+          payload.seats.some(id => !hold.seats.includes(id))
+        ) {
+          throw new Error('Phien giu ghe khong hop le.');
+        }
+
+        if (!activeScreenRef.current) {
+          await releaseSeatsApi({
+            ...payload,
+            holdToken: acquiredToken
+          }, token);
+
+          return;
+        }
+
+        onContinue({
+          ...bookingSummary,
+          showtimeId,
+          holdToken: acquiredToken,
+          holdExpiresAt: hold.expiresAt,
+          dynamicSeatLayout: true
+        });
+
+      } catch (error) {
+        if (acquiredToken) {
+          try {
+            await releaseSeatsApi({
+              ...payload,
+              holdToken: acquiredToken
+            }, token);
+          } catch {
+            // The server will expire the hold automatically.
+          }
+        }
+
+        if (activeScreenRef.current) {
+          Alert.alert(
+            'Khong the giu ghe',
+            error?.message || 'Vui long chon lai ghe.'
+          );
+
+          setSelectedSeats([]);
+          setReloadVersion(value => value + 1);
+        }
+
+      } finally {
+        holdRequestRef.current = false;
+
+        if (activeScreenRef.current) {
+          setHolding(false);
+        }
+      }
     } else {
       Alert.alert(
         'Lỗi điều hướng',
@@ -249,23 +457,23 @@ export default function SeatSelectionScreen({
       return '#18181B';
     }
 
-    if (seat.status === 'unavailable') {
+    if (seat.status === 'holding' && !seat.isMine) {
       return '#52525B';
     }
 
-    if (seat.status === 'holding') {
-      return '#F59E0B';
+    if (!isSeatSelectable(seat)) {
+      return '#27272A';
     }
 
     if (isSelected) {
       return '#E50914';
     }
 
-    if (row.type === 'vip') {
+    if ((seat.type ?? row.type) === 'vip') {
       return '#EAB308';
     }
 
-    if (row.type === 'sweetbox') {
+    if ((seat.type ?? row.type) === 'sweetbox') {
       return '#881337';
     }
 
@@ -273,6 +481,7 @@ export default function SeatSelectionScreen({
   };
 
   const canContinue =
+    !holding &&
     !loading &&
     !loadError &&
     selectedSeats.length > 0 &&
@@ -289,7 +498,7 @@ export default function SeatSelectionScreen({
       <View style={styles.topBar}>
         <TouchableOpacity
           style={styles.backButton}
-          onPress={onBack}
+          onPress={() => { if (!holdRequestRef.current) onBack?.(); }}
           activeOpacity={0.7}
         >
           <Text style={styles.backArrow}>❮</Text>
@@ -388,7 +597,7 @@ export default function SeatSelectionScreen({
 
             <TouchableOpacity
               style={styles.errorButton}
-              onPress={onBack}
+              onPress={() => { if (!holdRequestRef.current) onBack?.(); }}
             >
               <Text style={styles.errorButtonText}>
                 Quay lại chọn suất
@@ -396,6 +605,14 @@ export default function SeatSelectionScreen({
             </TouchableOpacity>
           </View>
         ) : (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator
+            contentContainerStyle={{
+              flexGrow: 1,
+              justifyContent: 'center'
+            }}
+          >
           <View style={styles.seatMatrix}>
             {(seatLayout?.rows || []).map(
               (row, rowIndex) => (
@@ -408,12 +625,24 @@ export default function SeatSelectionScreen({
                   </Text>
 
                   <View style={styles.seatsRow}>
-                    {(row.seats || []).map((seat) => {
-                      const isUnavailable =
-                        seat.status !== 'available';
+                    {buildSeatCells(
+                      row,
+                      Boolean(seatLayout?.roomId)
+                    ).map(cell => {
+                      if (cell.gap) {
+                        return (
+                          <View
+                            key={cell.key}
+                            style={{ width: cell.gap * 38 - 6 }}
+                          />
+                        );
+                      }
+
+                      const seat = cell.seat;
+                      const isBooked = !isSeatSelectable(seat);
 
                       const isSelected =
-                        !isUnavailable &&
+                        !isBooked &&
                         selectedSeats.includes(seat.id);
 
                       const bgColor = getSeatColor(
@@ -422,7 +651,7 @@ export default function SeatSelectionScreen({
                         isSelected
                       );
 
-                      if (seat.isDouble) {
+                      if (seat.span === 2 || seat.isDouble) {
                         return (
                           <TouchableOpacity
                             key={seat.id}
@@ -434,7 +663,7 @@ export default function SeatSelectionScreen({
                               isSelected &&
                                 styles.seatBorderSelected,
                             ]}
-                            disabled={isUnavailable}
+                            disabled={isBooked}
                             onPress={() =>
                               handleToggleSeat(seat)
                             }
@@ -464,17 +693,18 @@ export default function SeatSelectionScreen({
                             isSelected &&
                               styles.seatBorderSelected,
                           ]}
-                          disabled={isUnavailable}
+                          disabled={isBooked}
                           onPress={() =>
                             handleToggleSeat(seat)
                           }
                           activeOpacity={0.8}
                         >
-                          {isSelected && (
-                            <Text style={styles.checkIcon}>
-                              ✓
+                          <Text style={[
+                              styles.seatNumberText,
+                              isSelected && styles.seatNumberTextWhite
+                            ]}>
+                              {isSelected ? '✓' : seat.number ?? seat.id}
                             </Text>
-                          )}
                         </TouchableOpacity>
                       );
                     })}
@@ -483,6 +713,7 @@ export default function SeatSelectionScreen({
               )
             )}
           </View>
+          </ScrollView>
         )}
 
         {/* Chú thích ghế */}
@@ -505,8 +736,12 @@ export default function SeatSelectionScreen({
               color: '#18181B',
             },
             {
-              label: 'Tạm ngừng',
+              label: 'Đang giữ',
               color: '#52525B',
+            },
+            {
+              label: 'Đã khóa',
+              color: '#27272A',
             },
             {
               label: 'Đang chọn',
@@ -764,7 +999,7 @@ const styles = StyleSheet.create({
   },
 
   seatMatrix: {
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 8,
     marginBottom: 24,
   },

@@ -7,9 +7,182 @@ const crypto = require('crypto');
 
 const Movie = require('./models/Movie');
 const Cinema = require('./models/Cinema');
-const ScreeningRoom = require('./models/ScreeningRoom');
+
+const {
+  requireCinemaOpen
+} = require('./middleware/cinemaOperatingGuard');
+
+const {
+  CinemaOperatingError,
+  assertCinemaOpenInTransaction
+} = require('./services/cinemaOperatingTransaction');
+
+const {
+  resolveOperatingRoom
+} = require('./services/roomOperatingService');
+
+const {
+  acquireRoomLocks,
+  normalizeLockTargets
+} = require('./services/roomSchedulingTransaction');
+
+async function enforceRoomTransaction(session, input) {
+  if (!singleCinemaOperatingEnabled()) return;
+
+  if (!session || !session.inTransaction()) {
+    throw new CinemaOperatingError(
+      503,
+      'ROOM_TRANSACTION_REQUIRED',
+      'Room transaction is required.'
+    );
+  }
+
+  try {
+    const identity = await resolveOperatingRoom(
+      input,
+      { session }
+    );
+
+    await acquireRoomLocks({
+      db: mongoose.connection.db,
+      session,
+      targets: normalizeLockTargets([{
+        cinemaId: String(identity.cinemaId),
+        roomId: String(identity.roomId),
+        requireActive: true
+      }])
+    });
+  } catch (error) {
+    if (
+      error.hasErrorLabel?.('TransientTransactionError') ||
+      error.hasErrorLabel?.('UnknownTransactionCommitResult')
+    ) {
+      throw error;
+    }
+
+    throw new CinemaOperatingError(
+      [400, 404, 409, 503].includes(error.statusCode)
+        ? error.statusCode
+        : 503,
+      typeof error.code === 'string'
+        ? error.code
+        : 'ROOM_UNAVAILABLE',
+      'Phong chieu khong kha dung. Vui long chon lai suat chieu.'
+    );
+  }
+}
+
+const {
+  withRoomOperationLock
+} = require('./services/roomOperationLock');
+
+function withSeatHoldRoomLock(handler) {
+  return async (req, res) => {
+    if (!singleCinemaOperatingEnabled()) {
+      return handler(req, res);
+    }
+
+    try {
+      const identity = await resolveOperatingRoom(req.body);
+
+      return await withRoomOperationLock(
+        identity.roomId,
+        async () => {
+          await resolveOperatingRoom(req.body);
+          return await handler(req, res);
+        }
+      );
+    } catch (error) {
+      if (res.headersSent) return;
+
+      return res.status(
+        [400, 404, 409, 503].includes(error.statusCode)
+          ? error.statusCode
+          : 503
+      ).json({
+        success: false,
+        code: typeof error.code === 'string'
+          ? error.code
+          : 'ROOM_UNAVAILABLE',
+        message: 'Phong dang ban hoac khong kha dung. Vui long thu lai.'
+      });
+    }
+  };
+}
+
+async function roomOperatingGuard(req, res, next) {
+  if (!singleCinemaOperatingEnabled()) {
+    return next();
+  }
+
+  try {
+    await resolveOperatingRoom(req.body);
+    return next();
+  } catch (error) {
+    return res.status(
+      [400, 404, 409, 503].includes(error.statusCode)
+        ? error.statusCode
+        : 503
+    ).json({
+      success: false,
+      code: typeof error.code === 'string'
+        ? error.code
+        : 'ROOM_UNAVAILABLE',
+      message: 'Phong chieu khong kha dung. Vui long chon lai suat chieu.'
+    });
+  }
+}
+
+const {
+  resolvePolicy: resolveSingleCinemaPolicy
+} = require('./services/singleCinemaModePolicy');
+
+function getServerSingleCinemaPolicy() {
+  return resolveSingleCinemaPolicy({
+    env: process.env,
+    databaseName: mongoose.connection.name,
+    migrationVerified: require("./services/singleCinemaMigrationVerification").isProductionMigrationVerified()
+  });
+}
+
+function singleCinemaRequested() {
+  return (
+    process.env.NODE_ENV === 'production' ||
+    process.env.CINENOW_SINGLE_CINEMA_DEV === 'true' ||
+    process.env.CINENOW_SINGLE_CINEMA_PRODUCTION === 'true'
+  );
+}
+
+function singleCinemaReady() {
+  return require('./services/singleCinemaModePolicy')
+    .isSingleCinemaReady({
+      connected: mongoose.connection.readyState === 1,
+      policy: getServerSingleCinemaPolicy()
+    });
+}
+
+function singleCinemaOperatingEnabled() {
+  return getServerSingleCinemaPolicy().enabled;
+}
+
+function singleCinemaOperatingGuard(req, res, next) {
+  if (!singleCinemaOperatingEnabled()) {
+    return next();
+  }
+
+  return requireCinemaOpen(req, res, next);
+}
+
+async function enforceSingleCinemaTransaction(session) {
+  if (singleCinemaOperatingEnabled()) {
+    await assertCinemaOpenInTransaction(session);
+  }
+}
 
 const Booking = require('./models/Booking');
+const {
+  listBookingsForOwner
+} = require('./services/bookingArchiveService');
 const SeatReservation = require('./models/SeatReservation');
 const PaymentIntent = require('./models/PaymentIntent');
 const User = require('./models/User');
@@ -21,7 +194,6 @@ const jwt = require('jsonwebtoken');
 const movieRoutes = require('./routes/movieRoutes');
 const authRoutes = require('./routes/auth');
 const showtimeRoutes = require('./routes/showtimeRoutes');
-const screeningRoomRoutes = require('./routes/screeningRoomRoutes');
 
 // Router từ nhánh main
 const cinemaRoutes = require('./routes/cinemaRoutes');
@@ -33,8 +205,6 @@ const loyaltyRoutes = require('./routes/loyaltyRoutes');
 const sepayPaymentRoutes = require('./routes/sepayPayments');
 const { persistBookingData } = require('./services/bookingPersistence');
 const { buildSePayQrUrl } = require('./services/sepayPaymentService');
-const { roomNamePattern } = require('./services/roomNames');
-const { createRoomSeatLayout } = require('./services/roomSeatLayout');
 
 const {
   INITIAL_MOVIES,
@@ -52,11 +222,256 @@ const {
 
 // ====================== APP CONFIGURATION ======================
 
+const {
+  loadScreeningSeatLayout,
+  calculateRoomSeatTotal
+} = require('./services/screeningSeatLayoutService');
+
+function dynamicSeatsEnabled() {
+  return getServerSingleCinemaPolicy().dynamicSeats;
+}
+
+async function resolveSeatLayout(input, options = {}) {
+  if (!dynamicSeatsEnabled()) {
+    return INITIAL_SEAT_LAYOUT;
+  }
+
+  const result = await loadScreeningSeatLayout(
+    input,
+    options
+  );
+
+  return result.layout;
+}
+
+async function requireDynamicSeatAuth(req, res, next) {
+  if (!dynamicSeatsEnabled()) {
+    return next();
+  }
+
+  const authorization = req.headers.authorization || '';
+
+  if (!authorization.startsWith('Bearer ')) {
+    return res.status(401).json({
+      success: false,
+      code: 'AUTH_REQUIRED',
+      message: 'Vui long dang nhap.'
+    });
+  }
+
+  if (!process.env.JWT_SECRET) {
+    return res.status(503).json({
+      success: false,
+      code: 'AUTH_UNAVAILABLE',
+      message: 'He thong xac thuc chua san sang.'
+    });
+  }
+
+  let decoded;
+
+  try {
+    decoded = jwt.verify(
+      authorization.slice(7).trim(),
+      process.env.JWT_SECRET,
+      { algorithms: ['HS256'] }
+    );
+  } catch {
+    return res.status(401).json({
+      success: false,
+      code: 'INVALID_SESSION',
+      message: 'Phien dang nhap khong hop le.'
+    });
+  }
+
+  if (
+    typeof decoded?.userId !== 'string' ||
+    !/^[a-f0-9]{24}$/i.test(decoded.userId)
+  ) {
+    return res.status(401).json({
+      success: false,
+      code: 'INVALID_USER',
+      message: 'Tai khoan khong hop le.'
+    });
+  }
+
+  if (!(await checkBookingAccount(decoded, res))) {
+    return;
+  }
+
+  req.dynamicSeatUserId = decoded.userId;
+
+  return next();
+}
+
+const {
+  resolveDynamicScreeningIdentity
+} = require('./services/dynamicScreeningIdentityService');
+
+async function requireDynamicScreeningIdentity(req, res, next) {
+  if (!dynamicSeatsEnabled()) {
+    return next();
+  }
+
+  if (
+    mongoose.connection.readyState !== 1 ||
+    !getServerSingleCinemaPolicy().dynamicSeats
+  ) {
+    return res.status(503).json({
+      success: false,
+      code: 'DYNAMIC_DATABASE_UNAVAILABLE',
+      message: 'He thong so do ghe chua san sang.'
+    });
+  }
+
+  try {
+    const input = req.method === 'GET'
+      ? req.query
+      : req.body;
+
+    const identity = await resolveDynamicScreeningIdentity(input);
+
+    // Require canonical legacy fields until all persistence
+    // operations have migrated to stable screening IDs.
+
+    for (const [field, expected] of Object.entries(identity.canonical)) {
+      if (input[field] !== expected) {
+        return res.status(409).json({
+          success: false,
+          code: 'SCREENING_IDENTITY_MISMATCH',
+          message: `Invalid screening ${field}.`
+        });
+      }
+    }
+
+    req.dynamicScreeningIdentity = identity;
+
+    return next();
+
+  } catch (error) {
+    const statusCode = [400, 401, 403, 404, 409, 503]
+      .includes(error.statusCode)
+        ? error.statusCode
+        : 503;
+
+    return res.status(statusCode).json({
+      success: false,
+      code: error.statusCode
+        ? error.code || 'SCREENING_INVALID'
+        : 'SCREENING_SERVICE_UNAVAILABLE',
+      message: error.statusCode
+        ? error.message
+        : 'Khong the xac minh suat chieu.'
+    });
+  }
+}
+
+function assertDynamicBookingHold(req, normalizedSeats) {
+  if (!dynamicSeatsEnabled()) {
+    return;
+  }
+
+  const identity = req.dynamicScreeningIdentity;
+
+  if (!identity || !req.dynamicSeatUserId) {
+    throw new CinemaOperatingError(
+      401,
+      'BOOKING_IDENTITY_REQUIRED',
+      'Booking identity is required.'
+    );
+  }
+
+  try {
+    const hold = require('./services/seatHoldService')
+      .assertHoldOwnership({
+        ...identity.canonical,
+        holdToken: req.body.holdToken,
+        userId: req.dynamicSeatUserId,
+        seats: normalizedSeats
+      });
+
+    if (
+      hold.seats.length !== normalizedSeats.length ||
+      new Set(normalizedSeats).size !== normalizedSeats.length ||
+      normalizedSeats.some(id => !hold.seats.includes(id))
+    ) {
+      throw new CinemaOperatingError(
+        409,
+        'HOLD_SEAT_MISMATCH',
+        'Selected seats do not match the active hold.'
+      );
+    }
+
+    return hold;
+
+  } catch (error) {
+    throw new CinemaOperatingError(
+      [400, 401, 403, 409].includes(error.statusCode)
+        ? error.statusCode
+        : 503,
+      error.code || 'HOLD_VALIDATION_FAILED',
+      error.statusCode
+        ? error.message
+        : 'Seat hold validation is unavailable.'
+    );
+  }
+}
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 const MONGODB_URI = process.env.MONGODB_URI;
 
 app.use(cors());
+
+const {
+  isPaymentMaintenanceEnabled
+} = require('./services/paymentMaintenanceGuard');
+
+app.use((req, res, next) => {
+  if (!isPaymentMaintenanceEnabled()) {
+    return next();
+  }
+
+  if (
+    req.method === 'GET' &&
+    req.path === '/api/health'
+  ) {
+    return next();
+  }
+
+  res.set('Cache-Control', 'no-store');
+  res.set('Retry-After', '60');
+
+  return res.status(503).json({
+    success: false,
+    code: 'SYSTEM_MAINTENANCE',
+    message: 'System temporarily unavailable.'
+  });
+});
+
+app.use((req, res, next) => {
+  if (!singleCinemaRequested()) {
+    return next();
+  }
+
+  if (
+    req.method === 'GET' &&
+    req.path === '/api/health'
+  ) {
+    return next();
+  }
+
+  if (!singleCinemaReady()) {
+    res.set('Cache-Control', 'no-store');
+
+    return res.status(503).json({
+      success: false,
+      code: 'SINGLE_CINEMA_NOT_READY',
+      message: 'He thong Single Cinema chua san sang.'
+    });
+  }
+
+  return next();
+});
 app.use(express.json({
   verify(req, res, buffer) {
     req.rawBody = Buffer.from(buffer);
@@ -94,6 +509,11 @@ app.locals.isMongoConnected = false;
 // ====================== SEED DATABASE ======================
 
 async function seedDatabaseIfEmpty() {
+  if (!getServerSingleCinemaPolicy().allowLegacySeed) {
+    console.log('Single Cinema: automatic seed disabled.');
+    return;
+  }
+
   try {
     const movieCount = await Movie.countDocuments();
 
@@ -109,7 +529,10 @@ async function seedDatabaseIfEmpty() {
 
     const cinemaCount = await Cinema.countDocuments();
 
-    if (cinemaCount === 0) {
+    if (
+      cinemaCount === 0 &&
+      process.env.CINENOW_SINGLE_CINEMA_DEV !== 'true'
+    ) {
       await Cinema.insertMany(INITIAL_CINEMAS);
 
       console.log(`Đã tạo ${INITIAL_CINEMAS.length} rạp mẫu.`);
@@ -133,15 +556,23 @@ async function seedDatabaseIfEmpty() {
 
 app.get('/api/health', (req, res) => {
   const connected = mongoose.connection.readyState === 1;
+  const requested = singleCinemaRequested();
 
-  return res.status(connected ? 200 : 503).json({
-    success: connected,
-    message: connected
+  const ready = connected &&
+    !isPaymentMaintenanceEnabled() &&
+    (!requested || singleCinemaReady());
+
+  res.set('Cache-Control', 'no-store');
+
+  return res.status(ready ? 200 : 503).json({
+    success: ready,
+    message: ready
       ? 'CineNow API đang hoạt động'
-      : 'CineNow API đang chạy nhưng MongoDB chưa sẵn sàng',
+      : 'CineNow API chưa sẵn sàng',
     database: connected
       ? 'MongoDB Connected'
       : 'Disconnected',
+    readiness: ready ? 'READY' : 'NOT_READY'
   });
 });
 
@@ -170,7 +601,6 @@ app.use('/api/movies', movieRoutes);
 
 app.use('/api/showtimes', showtimeRoutes);
 app.use('/api/cinemas', cinemaRoutes);
-app.use('/api/screening-rooms', screeningRoomRoutes);
 app.use('/api/admin', adminRoutes);
 
 // ====================== VOUCHER & LOYALTY ROUTES ======================
@@ -295,42 +725,12 @@ async function getBookedSeatsForScreening({ cinemaName, room, date, time }) {
   return [...bookedSeats];
 }
 
-async function getInitialSeatLayoutForRoom(cinemaName, room) {
-  if (mongoose.connection.readyState !== 1) {
-    return INITIAL_SEAT_LAYOUT;
-  }
-
-  const escapedCinemaName = String(cinemaName || '')
-    .trim()
-    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const cinema = await Cinema.findOne({
-    name: new RegExp(`^${escapedCinemaName}$`, 'i'),
-  })
-    .select('_id')
-    .lean();
-
-  if (!cinema) {
-    return INITIAL_SEAT_LAYOUT;
-  }
-
-  const screeningRoom = await ScreeningRoom.findOne({
-    cinemaId: cinema._id,
-    name: roomNamePattern(room),
-  })
-    .select('disabledSeats')
-    .lean();
-
-  return screeningRoom
-    ? createRoomSeatLayout(screeningRoom.disabledSeats)
-    : INITIAL_SEAT_LAYOUT;
-}
-
 
 /**
  * 1. GET /api/seats
  * Lấy sơ đồ ghế, trạng thái đã đặt / đang giữ tạm thời
  */
-app.get('/api/seats', async (req, res) => {
+app.get('/api/seats', requireDynamicSeatAuth, requireDynamicScreeningIdentity, async (req, res) => {
   try {
     const {
       cinemaName = 'CineNow Landmark 81',
@@ -347,17 +747,33 @@ app.get('/api/seats', async (req, res) => {
       time,
     });
 
-    const initialLayout = await getInitialSeatLayoutForRoom(
+    const currentSeatLayout = await resolveSeatLayout({
       cinemaName,
-      room
-    );
+      room,
+      date,
+      time
+    });
+
+    res.set('Cache-Control', 'no-store');
+
+    if (dynamicSeatsEnabled() && holdToken) {
+      require('./services/seatHoldService').assertHoldOwnership({
+        cinemaName,
+        room,
+        date,
+        time,
+        holdToken,
+        userId: req.dynamicSeatUserId
+      });
+    }
+
     const data = getSeatsWithHoldStatus({
       cinemaName,
       room,
       date,
       time,
       holdToken,
-      initialLayout,
+      initialLayout: currentSeatLayout,
       bookedSeatsList,
     });
 
@@ -366,6 +782,17 @@ app.get('/api/seats', async (req, res) => {
       data,
     });
   } catch (error) {
+    if (
+      dynamicSeatsEnabled() &&
+      [400, 401, 403, 404, 409, 503].includes(error.statusCode)
+    ) {
+      return res.status(error.statusCode).json({
+        success: false,
+        code: error.code || 'SEAT_REQUEST_FAILED',
+        message: error.message
+      });
+    }
+
     console.error('Lỗi /api/seats:', error.message);
     return res.status(500).json({
       success: false,
@@ -378,7 +805,7 @@ app.get('/api/seats', async (req, res) => {
  * 2. POST /api/seats/hold
  * Giữ ghế tạm thời (Kiểm soát đồng thời, ngăn chặn 2 người cùng chọn 1 ghế)
  */
-app.post('/api/seats/hold', async (req, res) => {
+app.post('/api/seats/hold', requireDynamicSeatAuth, requireDynamicScreeningIdentity, singleCinemaOperatingGuard, withSeatHoldRoomLock(async (req, res) => {
   try {
     const {
       cinemaName = 'CineNow Landmark 81',
@@ -398,10 +825,17 @@ app.post('/api/seats/hold', async (req, res) => {
       time,
     });
 
-    const initialLayout = await getInitialSeatLayoutForRoom(
+    const currentSeatLayout = await resolveSeatLayout({
       cinemaName,
-      room
-    );
+      room,
+      date,
+      time
+    });
+
+    if (dynamicSeatsEnabled()) {
+      calculateRoomSeatTotal(currentSeatLayout, seats);
+    }
+
     const result = holdSeats({
       cinemaName,
       room,
@@ -409,9 +843,11 @@ app.post('/api/seats/hold', async (req, res) => {
       time,
       seats,
       holdToken,
-      userId,
+      userId: dynamicSeatsEnabled()
+        ? req.dynamicSeatUserId
+        : userId,
       durationSeconds,
-      initialLayout,
+      initialLayout: currentSeatLayout,
       bookedSeatsList,
     });
 
@@ -421,6 +857,17 @@ app.post('/api/seats/hold', async (req, res) => {
 
     return res.status(200).json(result);
   } catch (error) {
+    if (
+      dynamicSeatsEnabled() &&
+      [400, 401, 403, 404, 409, 503].includes(error.statusCode)
+    ) {
+      return res.status(error.statusCode).json({
+        success: false,
+        code: error.code || 'SEAT_REQUEST_FAILED',
+        message: error.message
+      });
+    }
+
     console.error('Lỗi /api/seats/hold:', error.message);
     return res.status(500).json({
       success: false,
@@ -428,13 +875,13 @@ app.post('/api/seats/hold', async (req, res) => {
       error: error.message,
     });
   }
-});
+}));
 
 /**
  * 3. POST /api/seats/release
  * Giải phóng ghế giữ tạm (Khi hủy chọn, nhấn Back hoặc hết hạn)
  */
-app.post('/api/seats/release', async (req, res) => {
+app.post('/api/seats/release', requireDynamicSeatAuth, async (req, res) => {
   try {
     const {
       cinemaName = 'CineNow Landmark 81',
@@ -445,10 +892,18 @@ app.post('/api/seats/release', async (req, res) => {
       holdToken,
     } = req.body;
 
-    const initialLayout = await getInitialSeatLayoutForRoom(
-      cinemaName,
-      room
-    );
+    if (dynamicSeatsEnabled()) {
+      require('./services/seatHoldService').assertHoldOwnership({
+        cinemaName,
+        room,
+        date,
+        time,
+        holdToken,
+        userId: req.dynamicSeatUserId,
+        seats: seats ?? null
+      });
+    }
+
     const result = releaseSeats({
       cinemaName,
       room,
@@ -456,11 +911,21 @@ app.post('/api/seats/release', async (req, res) => {
       time,
       seats,
       holdToken,
-      initialLayout,
     });
 
     return res.status(200).json(result);
   } catch (error) {
+    if (
+      dynamicSeatsEnabled() &&
+      [400, 401, 403, 404, 409, 503].includes(error.statusCode)
+    ) {
+      return res.status(error.statusCode).json({
+        success: false,
+        code: error.code || 'SEAT_REQUEST_FAILED',
+        message: error.message
+      });
+    }
+
     console.error('Lỗi /api/seats/release:', error.message);
     return res.status(500).json({
       success: false,
@@ -564,11 +1029,9 @@ app.get('/api/bookings', async (req, res) => {
       return;
     }
 
-    const bookings = await Booking.find({
-      userId: decoded.userId,
-    })
-  .sort({ createdAt: -1 })
-  .lean();
+    const bookings = await listBookingsForOwner({
+      userId: decoded.userId
+    });
 
 // Lấy tên phim từ danh sách vé
 const movieTitles = [
@@ -619,7 +1082,7 @@ return res.json({
   }
 });
 
-app.post('/api/bookings', async (req, res) => {
+app.post('/api/bookings', requireDynamicSeatAuth, requireDynamicScreeningIdentity, singleCinemaOperatingGuard, roomOperatingGuard, async (req, res) => {
   try {
     // Không cho phép tạo vé khi MongoDB chưa sẵn sàng.
     if (mongoose.connection.readyState !== 1) {
@@ -744,10 +1207,6 @@ app.post('/api/bookings', async (req, res) => {
       date,
       time,
     });
-    const bookingSeatLayout = await getInitialSeatLayoutForRoom(
-      cinemaName,
-      room
-    );
 
     const bookedSeatSet = new Set(
       alreadyBookedSeats.map((seat) =>
@@ -773,6 +1232,22 @@ app.post('/api/bookings', async (req, res) => {
    // 2. BACKEND TU TINH GIA GHE VA COMBO
 
 // Tao bang gia ghe tu du lieu server
+assertDynamicBookingHold(req, normalizedSeats);
+
+const bookingSeatLayout = await resolveSeatLayout({
+  cinemaName,
+  room,
+  date,
+  time
+});
+
+if (dynamicSeatsEnabled()) {
+  calculateRoomSeatTotal(
+    bookingSeatLayout,
+    normalizedSeats
+  );
+}
+
 const seatPriceMap = new Map();
 
 for (const row of bookingSeatLayout.rows) {
@@ -780,9 +1255,12 @@ for (const row of bookingSeatLayout.rows) {
     seatPriceMap.set(
       String(seat.id).toUpperCase(),
       {
-        price: Number(row.price),
+        price: Number(
+          dynamicSeatsEnabled()
+            ? seat.price
+            : row.price
+        ),
         status: seat.status,
-        isEnabled: seat.isEnabled !== false,
       }
     );
   }
@@ -805,13 +1283,6 @@ for (const seatId of normalizedSeats) {
     return res.status(409).json({
       success: false,
       message: `Ghe ${seatId} khong kha dung.`,
-    });
-  }
-
-  if (seatInfo.isEnabled === false || seatInfo.status === 'unavailable') {
-    return res.status(409).json({
-      success: false,
-      message: `Ghe ${seatId} dang tam ngung de sua chua.`,
     });
   }
 
@@ -1013,12 +1484,35 @@ if (!Number.isSafeInteger(subtotal)) {
     // 5. TÍNH TỔNG TIỀN THANH TOÁN CUỐI CÙNG & ĐIỂM TÍCH LŨY
     const finalTotalPrice = Math.max(0, remainingAfterVoucher - pointsDiscount);
 
+    // C5G.1: Never confirm a positive-value booking
+    // through an unverified payment method.
+    const paymentPolicy = require(
+      './services/bookingPaymentPolicy'
+    ).resolveBookingPayment({
+      totalPrice: finalTotalPrice,
+      paymentMethod
+    });
+
+    if (!paymentPolicy.allowed) {
+      return res.status(400).json({
+        success: false,
+        code: paymentPolicy.code,
+        message: 'Phuong thuc hoac so tien thanh toan khong hop le. Vui long su dung SePay QR.'
+      });
+    }
+
+
     // Tích điểm: 1 điểm cho mỗi 10.000 VNĐ thanh toán thực tế
     const pointsEarned = Math.floor(finalTotalPrice / 10000);
 
     const bookingCode = `CN-${Math.floor(100000 + Math.random() * 900000)}`;
 
     const newBookingData = {
+      ...(dynamicSeatsEnabled() ? {
+        showtimeId: req.dynamicScreeningIdentity.showtimeId,
+        cinemaId: req.dynamicScreeningIdentity.cinemaId,
+        roomId: req.dynamicScreeningIdentity.roomId
+      } : {}),
       bookingCode,
       userId: effectiveUserId || null,
       movieTitle,
@@ -1047,7 +1541,7 @@ concessions: verifiedConcessions,
       createdAt: new Date().toISOString(),
     };
 
-    if (paymentMethod === 'SePay QR' && finalTotalPrice > 0) {
+    if (paymentPolicy.mode === 'SEPAY_PENDING') {
       const reference =
         `CN${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
       const bookingId = new mongoose.Types.ObjectId();
@@ -1084,6 +1578,75 @@ concessions: verifiedConcessions,
 
       try {
         await session.withTransaction(async () => {
+          await enforceSingleCinemaTransaction(session);
+          await enforceRoomTransaction(session, {
+            cinemaName,
+            room
+          });
+
+          if (dynamicSeatsEnabled()) {
+            const before = req.dynamicScreeningIdentity;
+
+            const current = await resolveDynamicScreeningIdentity(
+              req.body,
+              { session }
+            );
+
+            for (const field of [
+              'showtimeId',
+              'cinemaId',
+              'roomId',
+              'movieId',
+              'startsAt',
+              'price'
+            ]) {
+              if (before[field] !== current[field]) {
+                throw new CinemaOperatingError(
+                  409,
+                  'SHOWTIME_CHANGED',
+                  'Suat chieu da thay doi. Vui long chon lai.'
+                );
+              }
+            }
+
+            for (const field of [
+              'cinemaName',
+              'room',
+              'date',
+              'time'
+            ]) {
+              if (
+                before.canonical[field] !== current.canonical[field]
+              ) {
+                throw new CinemaOperatingError(
+                  409,
+                  'SCREENING_CHANGED',
+                  'Thong tin suat chieu da thay doi.'
+                );
+              }
+            }
+
+            assertDynamicBookingHold(req, normalizedSeats);
+
+            const latestLayout = await resolveSeatLayout(
+              { cinemaName, room, date, time },
+              { session }
+            );
+
+            const latestSelection = calculateRoomSeatTotal(
+              latestLayout,
+              normalizedSeats
+            );
+
+            if (latestSelection.total !== finalSeatTotal) {
+              throw new CinemaOperatingError(
+                409,
+                'SEAT_PRICE_CHANGED',
+                'Gia ghe da thay doi. Vui long chon lai ghe.'
+              );
+            }
+          }
+
           const legacyBookings = await Booking.find({
             cinemaName,
             room,
@@ -1181,6 +1744,14 @@ concessions: verifiedConcessions,
         });
       } catch (error) {
         console.error('Failed to create SePay payment intent:', error.message);
+
+        if (error instanceof CinemaOperatingError) {
+          return res.status(error.statusCode).json({
+            success: false,
+            code: error.code,
+            message: error.message,
+          });
+        }
         if (error.code === 11000 || error.statusCode === 409) {
           return res.status(409).json({
             success: false,
@@ -1207,6 +1778,75 @@ concessions: verifiedConcessions,
 
       try {
         await session.withTransaction(async () => {
+          await enforceSingleCinemaTransaction(session);
+          await enforceRoomTransaction(session, {
+            cinemaName,
+            room
+          });
+
+          if (dynamicSeatsEnabled()) {
+            const before = req.dynamicScreeningIdentity;
+
+            const current = await resolveDynamicScreeningIdentity(
+              req.body,
+              { session }
+            );
+
+            for (const field of [
+              'showtimeId',
+              'cinemaId',
+              'roomId',
+              'movieId',
+              'startsAt',
+              'price'
+            ]) {
+              if (before[field] !== current[field]) {
+                throw new CinemaOperatingError(
+                  409,
+                  'SHOWTIME_CHANGED',
+                  'Suat chieu da thay doi. Vui long chon lai.'
+                );
+              }
+            }
+
+            for (const field of [
+              'cinemaName',
+              'room',
+              'date',
+              'time'
+            ]) {
+              if (
+                before.canonical[field] !== current.canonical[field]
+              ) {
+                throw new CinemaOperatingError(
+                  409,
+                  'SCREENING_CHANGED',
+                  'Thong tin suat chieu da thay doi.'
+                );
+              }
+            }
+
+            assertDynamicBookingHold(req, normalizedSeats);
+
+            const latestLayout = await resolveSeatLayout(
+              { cinemaName, room, date, time },
+              { session }
+            );
+
+            const latestSelection = calculateRoomSeatTotal(
+              latestLayout,
+              normalizedSeats
+            );
+
+            if (latestSelection.total !== finalSeatTotal) {
+              throw new CinemaOperatingError(
+                409,
+                'SEAT_PRICE_CHANGED',
+                'Gia ghe da thay doi. Vui long chon lai ghe.'
+              );
+            }
+          }
+
           savedBooking = await persistBookingData(
             newBookingData,
             session
@@ -1223,6 +1863,14 @@ concessions: verifiedConcessions,
         });
       } catch (error) {
         console.error('Booking transaction failed:', error);
+
+        if (error instanceof CinemaOperatingError) {
+          return res.status(error.statusCode).json({
+            success: false,
+            code: error.code,
+            message: error.message,
+          });
+        }
 
         if (error.code === 11000) {
           return res.status(409).json({
@@ -1246,6 +1894,14 @@ concessions: verifiedConcessions,
 
 
     // Chế độ dự phòng in-memory
+    if (singleCinemaOperatingEnabled()) {
+      return res.status(503).json({
+        success: false,
+        code: 'BOOKING_DATABASE_UNAVAILABLE',
+        message: 'He thong dat ve tam thoi khong kha dung.',
+      });
+    }
+
     const memoryBooking = {
       ...newBookingData,
       id: `booking_${Date.now()}`,
@@ -1637,10 +2293,7 @@ if (!restoredUserVoucher) {
         date: cancelledBooking.date,
         time: cancelledBooking.time,
         seats: cancelledBooking.seats,
-        initialLayout: await getInitialSeatLayoutForRoom(
-          cancelledBooking.cinemaName,
-          cancelledBooking.room
-        ),
+        initialLayout: INITIAL_SEAT_LAYOUT,
       });
     } catch (error) {
       console.warn('Không thể đồng bộ trạng thái ghế RAM:', error.message);
@@ -1691,6 +2344,28 @@ app.use((error, req, res, next) => {
 
 // ====================== MONGODB CONNECTION ======================
 
+const migrationVerificationLifecycle = require(
+  './services/singleCinemaMigrationVerification'
+);
+
+async function refreshProductionMigrationState() {
+  const verified = await migrationVerificationLifecycle
+    .refreshProductionMigrationVerification(
+      mongoose.connection
+    );
+
+  if (
+    process.env.CINENOW_SINGLE_CINEMA_PRODUCTION === 'true'
+  ) {
+    console.log(
+      'Production migration verification:',
+      verified ? 'VERIFIED' : 'LOCKED'
+    );
+  }
+
+  return verified;
+}
+
 async function connectDatabase() {
   if (!MONGODB_URI) {
     console.error(
@@ -1702,6 +2377,12 @@ async function connectDatabase() {
   try {
     await mongoose.connect(MONGODB_URI, {
       serverSelectionTimeoutMS: 10000,
+      ...(singleCinemaRequested()
+        ? {
+            autoIndex: false,
+            autoCreate: false
+          }
+        : {})
     });
 
     isMongoConnected = true;
@@ -1712,6 +2393,8 @@ async function connectDatabase() {
 
     await seedDatabaseIfEmpty();
   } catch (error) {
+    migrationVerificationLifecycle
+      .invalidateProductionMigrationVerification();
     isMongoConnected = false;
     app.locals.isMongoConnected = false;
 
@@ -1724,6 +2407,8 @@ async function connectDatabase() {
 
 // Theo dõi trạng thái kết nối khi MongoDB ngắt hoặc kết nối lại.
 mongoose.connection.on('disconnected', () => {
+  migrationVerificationLifecycle
+    .invalidateProductionMigrationVerification();
   isMongoConnected = false;
   app.locals.isMongoConnected = false;
 
@@ -1731,6 +2416,14 @@ mongoose.connection.on('disconnected', () => {
 });
 
 mongoose.connection.on('connected', () => {
+  refreshProductionMigrationState().catch(() => {
+    migrationVerificationLifecycle
+      .invalidateProductionMigrationVerification();
+
+    console.error(
+      'Production migration verification failed.'
+    );
+  });
   isMongoConnected = true;
   app.locals.isMongoConnected = true;
 

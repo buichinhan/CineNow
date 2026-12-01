@@ -10,7 +10,8 @@ import {
   Alert,
 } from 'react-native';
 
-import { fetchShowtimes } from './api';
+import { fetchShowtimes, fetchPrimaryCinema } from './api';
+import { useCinemaInformation } from './components/CinemaInformation';
 
 export default function ShowtimeScreen({
   movie,
@@ -22,10 +23,33 @@ export default function ShowtimeScreen({
   const [dates, setDates] = useState([]);
   const [selectedDate, setSelectedDate] = useState(null);
   const [cinemas, setCinemas] = useState([]);
+  const [rawShowtimes, setRawShowtimes] = useState([]);
 
   const [selectedCinema, setSelectedCinema] = useState(null);
   const [selectedTime, setSelectedTime] = useState(null);
   const [ticketPrice, setTicketPrice] = useState(0);
+
+  const {
+    cinema: primaryCinema,
+    loading: cinemaLoading,
+    error: cinemaError,
+    reload: reloadCinema,
+  } = useCinemaInformation();
+
+  const [checkingCinema, setCheckingCinema] = useState(false);
+  const bookingCheckRef = useRef(null);
+
+  const cinemaIsOpen =
+    !cinemaLoading &&
+    !cinemaError &&
+    primaryCinema?.operatingStatus === 'OPEN';
+
+  useEffect(() => {
+    return () => {
+      bookingCheckRef.current?.abort();
+      bookingCheckRef.current = null;
+    };
+  }, []);
 
   const requestId = useRef(0);
   const movieId = movie?._id || movie?.id || movie?.slug;
@@ -40,6 +64,7 @@ export default function ShowtimeScreen({
     setTicketPrice(0);
     setDates([]);
     setCinemas([]);
+    setRawShowtimes([]);
     setLoading(true);
 
     if (!movieId) {
@@ -56,6 +81,7 @@ export default function ShowtimeScreen({
         setDates(data?.dates || []);
         setSelectedDate(data?.selectedDate || null);
         setCinemas(data?.cinemas || []);
+        setRawShowtimes(Array.isArray(data?.list) ? data.list : []);
       })
       .catch((error) => {
         if (!active || currentRequest !== requestId.current) return;
@@ -75,7 +101,7 @@ export default function ShowtimeScreen({
   }, [movieId]);
 
   const handleDateChange = async (dateId) => {
-    if (loading || dateId === selectedDate || !movieId) return;
+    if (checkingCinema || loading || dateId === selectedDate || !movieId) return;
 
     const currentRequest = ++requestId.current;
 
@@ -84,6 +110,7 @@ export default function ShowtimeScreen({
     setSelectedTime(null);
     setTicketPrice(0);
     setCinemas([]);
+    setRawShowtimes([]);
     setLoading(true);
 
     try {
@@ -94,6 +121,7 @@ export default function ShowtimeScreen({
       setDates(data?.dates || []);
       setSelectedDate(data?.selectedDate || dateId);
       setCinemas(data?.cinemas || []);
+        setRawShowtimes(Array.isArray(data?.list) ? data.list : []);
     } catch (error) {
       if (currentRequest !== requestId.current) return;
 
@@ -106,8 +134,35 @@ export default function ShowtimeScreen({
     }
   };
 
+  const primaryCinemaId = primaryCinema?.id;
+
+  const primaryCinemaShowtimes =
+    primaryCinemaId && !cinemaLoading && !cinemaError
+      ? cinemas
+          .filter(group => group.name === primaryCinema.name)
+          .map(group => ({
+            ...group,
+            times: (group.times || []).filter(timeItem =>
+              rawShowtimes.some(showtime =>
+                String(showtime.cinemaId) === String(primaryCinemaId) &&
+                showtime.cinemaName === group.name &&
+                showtime.room === group.room &&
+                showtime.date === selectedDate &&
+                (
+                  showtime.startTime === timeItem.time ||
+                  (showtime.times || []).some(
+                    item => item.time === timeItem.time
+                  )
+                ) &&
+                Number(showtime.price) === Number(timeItem.price)
+              )
+            ),
+          }))
+          .filter(group => group.times.length > 0)
+      : [];
+
   const handleSelectTime = (cinema, timeObj) => {
-    if (loading || !timeObj.isAvailable) return;
+    if (loading || checkingCinema || !cinemaIsOpen || !timeObj.isAvailable) return;
 
     setSelectedCinema(cinema);
     setSelectedTime(timeObj.time);
@@ -115,13 +170,15 @@ export default function ShowtimeScreen({
   };
 
   const canContinue =
+    cinemaIsOpen &&
+    !checkingCinema &&
     !loading &&
     !!movieId &&
     !!selectedDate &&
     !!selectedCinema &&
     !!selectedTime &&
     ticketPrice > 0 &&
-    cinemas.some(
+    primaryCinemaShowtimes.some(
       (cinema) =>
         cinema.id === selectedCinema?.id &&
         cinema.times?.some(
@@ -131,11 +188,47 @@ export default function ShowtimeScreen({
         )
     );
 
-  const handleNext = () => {
+  const handleNext = async () => {
     if (!canContinue) {
       Alert.alert(
         'Chưa chọn suất chiếu',
         'Vui lòng chọn ngày, rạp và giờ chiếu trước khi tiếp tục.'
+      );
+      return;
+    }
+
+    const matchedShowtimes = rawShowtimes.filter(showtime =>
+      String(showtime.cinemaId) === String(primaryCinemaId) &&
+      showtime.cinemaName === selectedCinema.name &&
+      showtime.room === selectedCinema.room &&
+      showtime.date === selectedDate &&
+      (
+        showtime.startTime === selectedTime ||
+        (showtime.times || []).some(
+          item => item.time === selectedTime
+        )
+      ) &&
+      Number(showtime.price) === Number(ticketPrice)
+    );
+
+    const matchedShowtime =
+      matchedShowtimes.length === 1
+        ? matchedShowtimes[0]
+        : null;
+
+    const rawShowtimeId =
+      matchedShowtime?._id ?? matchedShowtime?.id;
+
+    const showtimeId =
+      typeof rawShowtimeId === 'string' &&
+      /^[a-f0-9]{24}$/i.test(rawShowtimeId)
+        ? rawShowtimeId
+        : null;
+
+    if (!showtimeId) {
+      Alert.alert(
+        'Thong bao',
+        'Suat chieu khong hop le. Vui long chon lai.'
       );
       return;
     }
@@ -147,9 +240,72 @@ export default function ShowtimeScreen({
       date: selectedDate,
       time: selectedTime,
       basePrice: ticketPrice,
+      showtimeId,
+      cinemaId: primaryCinemaId,
+      roomId: matchedShowtime?.roomId ?? null,
     };
 
-    onContinue(bookingData);
+    if (bookingCheckRef.current) return;
+
+    const controller = new AbortController();
+
+    bookingCheckRef.current = controller;
+    setCheckingCinema(true);
+
+    try {
+      const latestCinema = await fetchPrimaryCinema({
+        signal: controller.signal,
+      });
+
+      if (
+        controller.signal.aborted ||
+        bookingCheckRef.current !== controller
+      ) {
+        return;
+      }
+
+      if (latestCinema.operatingStatus !== 'OPEN') {
+        reloadCinema();
+
+        Alert.alert(
+          'Rạp tạm ngừng hoạt động',
+          latestCinema.closureReason ||
+            'Rạp hiện không tiếp nhận đặt vé mới.'
+        );
+
+        return;
+      }
+
+      if (
+        latestCinema.id !== primaryCinemaId ||
+        latestCinema.name !== bookingData.cinema?.name
+      ) {
+        reloadCinema();
+
+        Alert.alert(
+          'Thông tin rạp đã thay đổi',
+          'Vui lòng cập nhật và chọn lại suất chiếu.'
+        );
+
+        return;
+      }
+
+      onContinue(bookingData);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        reloadCinema();
+
+        Alert.alert(
+          'Không thể xác nhận trạng thái rạp',
+          'Vui lòng thử lại trước khi tiếp tục đặt vé.'
+        );
+      }
+    } finally {
+      if (bookingCheckRef.current === controller) {
+        bookingCheckRef.current = null;
+        setCheckingCinema(false);
+      }
+    }
   };
 
   const activeDateObj = dates.find(
@@ -215,6 +371,49 @@ export default function ShowtimeScreen({
           </TouchableOpacity>
         </View>
 
+        <View
+          style={[
+            styles.cinemaOperatingNotice,
+            cinemaIsOpen && styles.cinemaOperatingNoticeOpen,
+          ]}
+        >
+          <Text style={styles.cinemaOperatingTitle}>
+            {cinemaLoading
+              ? 'Đang kiểm tra trạng thái rạp...'
+              : cinemaIsOpen
+                ? 'Rạp đang hoạt động'
+                : primaryCinema?.operatingStatus === 'CLOSED'
+                  ? 'Rạp tạm ngừng hoạt động'
+                  : 'Chưa thể xác nhận trạng thái rạp'}
+          </Text>
+
+          {!!primaryCinema?.name && (
+            <Text style={styles.cinemaOperatingText}>
+              {primaryCinema.name}
+            </Text>
+          )}
+
+          {!cinemaLoading && !cinemaIsOpen && (
+            <>
+              <Text style={styles.cinemaOperatingText}>
+                {primaryCinema?.closureReason ||
+                  cinemaError ||
+                  'Vui lòng cập nhật trạng thái trước khi đặt vé.'}
+              </Text>
+
+              <TouchableOpacity
+                onPress={reloadCinema}
+                disabled={checkingCinema}
+                style={styles.cinemaOperatingRefresh}
+              >
+                <Text style={styles.cinemaOperatingRefreshText}>
+                  Cập nhật trạng thái
+                </Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
+
         {/* Date Selector Row */}
         <View style={styles.datesRow}>
           {dates.map((item) => {
@@ -250,14 +449,14 @@ export default function ShowtimeScreen({
         ) : (
           /* Cinemas and Showtimes list */
           <View style={styles.cinemasList}>
-            {cinemas.length === 0 && (
+            {primaryCinemaShowtimes.length === 0 && (
   <View style={styles.loadingBox}>
     <Text style={styles.loadingText}>
-      Hiện chưa có suất chiếu cho ngày này.
+      Rạp hiện chưa có suất chiếu cho ngày này.
     </Text>
   </View>
 )}
-            {cinemas.map((cinema) => (
+            {primaryCinemaShowtimes.map((cinema) => (
               <View key={cinema.id} style={styles.cinemaBlock}>
                 {/* Cinema Header */}
                 <View style={styles.cinemaHeader}>
@@ -283,10 +482,10 @@ export default function ShowtimeScreen({
                         key={idx}
                         style={[
                           styles.timeChip,
-                          !t.isAvailable && styles.timeChipDisabled,
+                          (!cinemaIsOpen || !t.isAvailable) && styles.timeChipDisabled,
                           isPicked && styles.timeChipActive,
                         ]}
-                        disabled={!t.isAvailable}
+                        disabled={!cinemaIsOpen || checkingCinema || !t.isAvailable}
                         onPress={() => handleSelectTime(cinema, t)}
                         activeOpacity={0.8}
                       >
@@ -341,7 +540,15 @@ export default function ShowtimeScreen({
   disabled={!canContinue}
   onPress={handleNext}
 >
-          <Text style={styles.continueButtonText}>Tiếp tục chọn ghế</Text>
+          <Text style={styles.continueButtonText}>
+            {checkingCinema
+              ? 'Đang kiểm tra...'
+              : cinemaLoading
+                ? 'Đang tải trạng thái...'
+                : !cinemaIsOpen
+                  ? 'Chưa thể đặt vé'
+                  : 'Tiếp tục chọn ghế'}
+          </Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -349,6 +556,42 @@ export default function ShowtimeScreen({
 }
 
 const styles = StyleSheet.create({
+  cinemaOperatingNotice: {
+    backgroundColor: '#321B20',
+    borderColor: '#673039',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 16,
+    gap: 7,
+  },
+  cinemaOperatingNoticeOpen: {
+    backgroundColor: '#14291D',
+    borderColor: '#245C39',
+  },
+  cinemaOperatingTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  cinemaOperatingText: {
+    color: '#D4D4D8',
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  cinemaOperatingRefresh: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#E50914',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginTop: 4,
+  },
+  cinemaOperatingRefreshText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
   container: {
     flex: 1,
     backgroundColor: '#0B0B0B',

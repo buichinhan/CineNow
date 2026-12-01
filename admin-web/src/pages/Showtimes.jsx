@@ -17,11 +17,11 @@ import {
 import {
   getShowtimes,
   getMovies,
-  getCinemas,
-  getAdminScreeningRooms,
+  getPrimaryCinema,
+  getPrimaryRooms,
   checkShowtimeConflict,
   createShowtime,
-  updateShowtime,
+    updateShowtime,
 } from "../services/api";
 import "./Showtimes.css";
 const TIME_ZONE = "Asia/Ho_Chi_Minh";
@@ -102,31 +102,50 @@ function formatDate(date) {
   return `${day}/${month}/${year}`;
 }
 
-function getRoomCinemaId(room) {
-  return String(room.cinemaId?._id || room.cinemaId || "");
-}
-
 export default function Showtimes() {
   const [showtimes, setShowtimes] = useState([]);
   const [movies, setMovies] = useState([]);
-  const [cinemas, setCinemas] = useState([]);
-  const [screeningRooms, setScreeningRooms] = useState([]);
-  const [roomAvailability, setRoomAvailability] = useState({});
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [editingShowtime, setEditingShowtime] = useState(null);
-  const [formError, setFormError] = useState("");
+const [cinemas, setCinemas] = useState([]);
+const [rooms, setRooms] = useState([]);
 
-  const [form, setForm] = useState({
-    movieId: "",
-    cinemaId: "",
-    room: "",
-    format: "",
-    date: "",
-    startTime: "",
-    price: "95000",
-    bufferMinutes: "15",
-  });
+async function loadCinemaOptions() {
+  const [movieList, cinema, roomResult] = await Promise.all([
+    getMovies(),
+    getPrimaryCinema(),
+    getPrimaryRooms()
+  ]);
+
+  if (!cinema?._id || !Array.isArray(roomResult?.data)) {
+    throw new Error("Invalid cinema or room data.");
+  }
+
+  const activeRooms = roomResult.data.filter(
+    room =>
+      room.status === "ACTIVE" &&
+      String(room.cinemaId) === String(cinema._id)
+  );
+
+  setMovies(movieList);
+  setCinemas([cinema]);
+  setRooms(activeRooms);
+
+  return { cinema, activeRooms };
+}
+const [showCreateForm, setShowCreateForm] = useState(false);
+const [saving, setSaving] = useState(false);
+const [editingShowtime, setEditingShowtime] = useState(null);
+const [formError, setFormError] = useState("");
+
+const [form, setForm] = useState({
+  movieId: "",
+  cinemaId: "",
+  room: "",
+  format: "2D PHỤ ĐỀ",
+  date: "",
+  startTime: "",
+  price: "95000",
+  bufferMinutes: "15",
+});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -155,112 +174,6 @@ export default function Showtimes() {
   useEffect(() => {
     loadShowtimes();
   }, []);
-
-  const selectedCinema = cinemas.find(
-    (cinema) => String(cinema._id) === form.cinemaId
-  );
-  const roomsForCinema = useMemo(
-    () => screeningRooms.filter(
-      (room) => getRoomCinemaId(room) === form.cinemaId
-    ),
-    [screeningRooms, form.cinemaId]
-  );
-  const roomsForSchedule = useMemo(
-    () => roomsForCinema.filter(
-      (room) =>
-        room.status !== "INACTIVE" ||
-        (editingShowtime && room.name === form.room)
-    ),
-    [roomsForCinema, editingShowtime, form.room]
-  );
-  const selectedRoom = roomsForCinema.find(
-    (room) => room.name === form.room
-  );
-  const bufferValue = Number(form.bufferMinutes);
-  const roomCheckKey =
-    showCreateForm &&
-    selectedCinema &&
-    form.movieId &&
-    form.date &&
-    form.startTime &&
-    Number.isInteger(bufferValue) &&
-    bufferValue >= 0 &&
-    roomsForSchedule.length > 0
-      ? JSON.stringify({
-          cinemaId: form.cinemaId,
-          movieId: form.movieId,
-          date: form.date,
-          startTime: form.startTime,
-          bufferMinutes: bufferValue,
-          excludeShowtimeId: editingShowtime?._id || "",
-        })
-      : "";
-  const currentRoomAvailability =
-    roomAvailability.key === roomCheckKey && roomCheckKey
-      ? roomAvailability
-      : null;
-  const checkingRoomAvailability =
-    Boolean(roomCheckKey) && !currentRoomAvailability;
-
-  useEffect(() => {
-    if (!roomCheckKey || !selectedCinema) {
-      return undefined;
-    }
-
-    let active = true;
-
-    Promise.all(
-      roomsForSchedule.map(async (room) => {
-        const result = await checkShowtimeConflict({
-          movieId: form.movieId,
-          cinemaName: selectedCinema.name,
-          room: room.name,
-          date: form.date,
-          startTime: form.startTime,
-          bufferMinutes: bufferValue,
-          excludeShowtimeId: editingShowtime?._id,
-        });
-
-        if (
-          result?.success !== true ||
-          typeof result.hasConflict !== "boolean"
-        ) {
-          throw new Error("Không thể xác nhận lịch trống của phòng.");
-        }
-
-        return [room.name, result.hasConflict];
-      })
-    )
-      .then((entries) => {
-        if (active) {
-          setRoomAvailability({
-            key: roomCheckKey,
-            conflicts: Object.fromEntries(entries),
-          });
-        }
-      })
-      .catch((err) => {
-        if (active) {
-          setRoomAvailability({
-            key: roomCheckKey,
-            error: err.message || "Không thể kiểm tra lịch phòng.",
-          });
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [
-    roomCheckKey,
-    roomsForSchedule,
-    selectedCinema,
-    form.movieId,
-    form.date,
-    form.startTime,
-    bufferValue,
-    editingShowtime,
-  ]);
 
   const countsByDate = useMemo(() => {
     const counts = {};
@@ -361,21 +274,14 @@ export default function Showtimes() {
   setError("");
 
   try {
-    const [movieList, cinemaList, roomList] = await Promise.all([
-      getMovies(),
-      getCinemas(),
-      getAdminScreeningRooms(),
-    ]);
-
-    setMovies(movieList);
-    setCinemas(cinemaList);
-    setScreeningRooms(roomList);
+    const { cinema, activeRooms } = await loadCinemaOptions();
 
     setEditingShowtime(item);
 
     setForm({
       movieId: String(item.movieId?._id || item.movieId || ""),
-      cinemaId: String(item.cinemaId?._id || item.cinemaId || ""),
+      cinemaId: String(cinema._id),
+roomId: String(item.roomId?._id || item.roomId || ""),
       room: item.room || "",
       format: item.format || "2D PHỤ ĐỀ",
       date: item.date || "",
@@ -395,21 +301,14 @@ async function openCreateForm() {
   setEditingShowtime(null);
 
   try {
-    const [movieList, cinemaList, roomList] = await Promise.all([
-      getMovies(),
-      getCinemas(),
-      getAdminScreeningRooms(),
-    ]);
-
-    setMovies(movieList);
-    setCinemas(cinemaList);
-    setScreeningRooms(roomList);
+    const { cinema, activeRooms } = await loadCinemaOptions();
 
     setForm({
       movieId: "",
-      cinemaId: "",
+      cinemaId: String(cinema._id),
+      roomId: "",
       room: "",
-      format: "",
+      format: "2D PHỤ ĐỀ",
       date: getVietnamNow().date,
       startTime: "",
       price: "95000",
@@ -423,20 +322,9 @@ async function openCreateForm() {
 }
 
 function updateForm(field, value) {
-  if (field === "room") {
-    const room = roomsForCinema.find((item) => item.name === value);
-    setForm((current) => ({
-      ...current,
-      room: value,
-      format: room?.formats?.[0] || "",
-    }));
-    return;
-  }
-
   setForm((current) => ({
     ...current,
     [field]: value,
-    ...(field === "cinemaId" ? { room: "", format: "" } : {}),
   }));
 }
 
@@ -445,124 +333,155 @@ async function handleCreateShowtime(event) {
 
   if (saving) return;
 
-  const price = Number(form.price);
+  setFormError("");
 
-  if (!Number.isFinite(price) || price <= 0) {
-    setFormError("Giá vé phải lớn hơn 0.");
+  const cinema = cinemas.find(
+    item => String(item._id) === form.cinemaId
+  );
+
+  const room = rooms.find(
+    item => String(item._id) === form.roomId
+  );
+
+  const movie = movies.find(
+    item => String(item._id) === form.movieId
+  );
+
+  const validId = value =>
+    typeof value === "string" &&
+    /^[a-f0-9]{24}$/i.test(value);
+
+  if (
+    !cinema ||
+    !room ||
+    !movie ||
+    !validId(form.cinemaId) ||
+    !validId(form.roomId) ||
+    !validId(form.movieId)
+  ) {
+    setFormError("Vui lòng chọn phim và phòng chiếu hợp lệ.");
     return;
   }
 
   if (
-    !form.movieId ||
-    !form.cinemaId ||
-    !form.room ||
-    !form.format ||
-    !form.date ||
-    !form.startTime
+    room.status !== "ACTIVE" ||
+    String(room.cinemaId) !== form.cinemaId
   ) {
-    setFormError("Vui lòng chọn phim, rạp, phòng, định dạng và lịch chiếu.");
+    setFormError("Phòng chiếu không khả dụng.");
     return;
   }
 
-  if (!editingShowtime) {
-    if (!selectedRoom || selectedRoom.status === "INACTIVE") {
-      setFormError("Hãy chọn một phòng đang hoạt động đã được đăng ký.");
-      return;
-    }
-
-    if (
-      !roomCheckKey ||
-      checkingRoomAvailability ||
-      !currentRoomAvailability ||
-      currentRoomAvailability.error
-    ) {
-      setFormError(
-        currentRoomAvailability?.error ||
-          "Chưa kiểm tra được lịch phòng. Vui lòng thử lại."
-      );
-      return;
-    }
-
-    if (currentRoomAvailability.conflicts?.[selectedRoom.name]) {
-      setFormError("Phòng đã có suất chiếu trùng khung giờ.");
-      return;
-    }
-
-    if (!selectedRoom.formats?.includes(form.format)) {
-      setFormError("Định dạng đã chọn không được hỗ trợ ở phòng này.");
-      return;
-    }
+  if (
+    !Array.isArray(room.supportedFormats) ||
+    !room.supportedFormats.includes(form.format)
+  ) {
+    setFormError("Phòng chiếu không hỗ trợ định dạng đã chọn.");
+    return;
   }
-
-  try {
-    setSaving(true);
-    setFormError("");
-
-   if (editingShowtime) {
-  const cinema = cinemas.find(
-    (item) => String(item._id) === form.cinemaId
-  );
 
   const price = Number(form.price);
   const bufferMinutes = Number(form.bufferMinutes);
 
-  if (!cinema) {
-    throw new Error("Không tìm thấy rạp chiếu hợp lệ.");
+  if (
+    !String(form.price).trim() ||
+    !Number.isSafeInteger(price) ||
+    price <= 0
+  ) {
+    setFormError("Giá vé phải là số nguyên lớn hơn 0.");
+    return;
   }
 
-  await updateShowtime(editingShowtime._id, {
+  if (
+    !String(form.bufferMinutes).trim() ||
+    !Number.isSafeInteger(bufferMinutes) ||
+    bufferMinutes < 0
+  ) {
+    setFormError("Thời gian đệm không hợp lệ.");
+    return;
+  }
+
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(form.date) ||
+    !/^([01]\d|2[0-3]):[0-5]\d$/.test(form.startTime)
+  ) {
+    setFormError("Ngày hoặc giờ chiếu không hợp lệ.");
+    return;
+  }
+
+  const startsAt = new Date(
+    `${form.date}T${form.startTime}:00+07:00`
+  );
+
+  if (
+    !Number.isFinite(startsAt.getTime()) ||
+    startsAt.getTime() <= Date.now()
+  ) {
+    setFormError("Suất chiếu phải nằm trong tương lai.");
+    return;
+  }
+
+  const payload = {
     movieId: form.movieId,
     cinemaId: form.cinemaId,
     cinemaName: cinema.name,
-    room: selectedRoom?.name || form.room,
+    roomId: form.roomId,
+    room: room.name,
     format: form.format,
     date: form.date,
     startTime: form.startTime,
     price,
     bufferMinutes,
-  });
-}else {
-      const cinema = cinemas.find(
-        (item) => String(item._id) === form.cinemaId
+  };
+
+  try {
+    setSaving(true);
+
+    const preview = await checkShowtimeConflict({
+      ...payload,
+      ...(editingShowtime
+        ? { excludeShowtimeId: editingShowtime._id }
+        : {})
+    });
+
+    if (
+      preview?.success !== true ||
+      typeof preview.hasConflict !== "boolean"
+    ) {
+      throw new Error(
+        "Không thể xác minh lịch chiếu. Vui lòng thử lại."
       );
+    }
 
-      const bufferMinutes = Number(form.bufferMinutes);
+    if (preview.hasConflict) {
+      setFormError(
+        "Trùng lịch chiếu hoặc thời gian đệm của phòng. Vui lòng chọn giờ khác."
+      );
+      return;
+    }
 
-      if (
-        !cinema ||
-        !form.movieId ||
-        !form.room ||
-        !form.date ||
-        !form.startTime ||
-        !Number.isInteger(bufferMinutes) ||
-        bufferMinutes < 0
-      ) {
-        setFormError("Thông tin suất chiếu không hợp lệ.");
-        return;
-      }
-
-      await createShowtime({
-        movieId: form.movieId,
-        cinemaId: form.cinemaId,
-        cinemaName: cinema.name,
-        room: selectedRoom.name,
-        format: form.format,
-        date: form.date,
-        startTime: form.startTime,
-        price,
-        bufferMinutes,
-      });
+    if (editingShowtime) {
+      await updateShowtime(
+        editingShowtime._id,
+        payload
+      );
+    } else {
+      await createShowtime(payload);
     }
 
     setShowCreateForm(false);
     setEditingShowtime(null);
+
     await loadShowtimes();
+
   } catch (err) {
-    setFormError(err.message || "Không thể lưu suất chiếu.");
+    setFormError(
+      err.message || "Không thể lưu suất chiếu."
+    );
   } finally {
     setSaving(false);
   }
 }
+
     return (
     <div className="showtimes-page">
       {showCreateForm && (
@@ -609,97 +528,63 @@ async function handleCreateShowtime(event) {
         </label>
 
         <label>
-          Rạp
-          <select
-            required
-            value={form.cinemaId}
-            disabled={Boolean(editingShowtime)}
-            onChange={(e) =>
-              updateForm("cinemaId", e.target.value)
-            }
-          >
-            <option value="">Chọn rạp</option>
-            {cinemas.map((cinema) => (
-              <option key={cinema._id} value={cinema._id}>
-                {cinema.name}
-              </option>
-            ))}
-          </select>
-        </label>
+  Rạp
+  <input
+    value={cinemas[0]?.name || ""}
+    readOnly
+    disabled
+  />
+</label>
 
         <label>
-          Phòng chiếu
-          <select
-            required
-            disabled={
-              Boolean(editingShowtime) || checkingRoomAvailability
-            }
-            value={form.room}
-            onChange={(e) =>
-              updateForm("room", e.target.value)
-            }
-          >
-            <option value="">Chọn phòng đã đăng ký</option>
-            {roomsForSchedule.map((room) => {
-              const isConflicted =
-                !editingShowtime &&
-                currentRoomAvailability?.conflicts?.[room.name] === true;
+  Phòng chiếu
+  <select
+    required
+    disabled={Boolean(editingShowtime) || saving}
+    value={form.roomId || ""}
+    onChange={(e) => {
+      const selected = rooms.find(
+        room => String(room._id) === e.target.value
+      );
 
-              return (
-                <option
-                  key={room._id}
-                  value={room.name}
-                  disabled={isConflicted}
-                >
-                  {room.name}
-                  {room.status === "INACTIVE" ? " · Tạm ngừng" : ""}
-                  {isConflicted ? " · Đã có suất chiếu trùng giờ" : ""}
-                </option>
-              );
-            })}
-            {editingShowtime &&
-              form.room &&
-              !roomsForSchedule.some((room) => room.name === form.room) && (
-                <option value={form.room}>
-                  {form.room} · Phòng cũ chưa đăng ký
-                </option>
-              )}
-          </select>
-          <small className="st-room-help">
-            {checkingRoomAvailability
-              ? "Đang kiểm tra lịch trống của các phòng..."
-              : currentRoomAvailability?.error
-                ? currentRoomAvailability.error
-                : roomsForSchedule.length === 0
-                  ? "Chưa có phòng hoạt động đã đăng ký cho rạp này."
-                  : "Phòng có suất chiếu trùng khung giờ sẽ không chọn được."}
-          </small>
-        </label>
+      setForm(current => ({
+        ...current,
+        roomId: selected ? String(selected._id) : "",
+        room: selected?.name || "",
+        format: selected?.supportedFormats?.[0] || ""
+      }));
+    }}
+  >
+    <option value="">Chọn phòng chiếu</option>
+
+    {rooms.map(room => (
+      <option key={room._id} value={String(room._id)}>
+        {room.name} - {room.capacity} chỗ
+      </option>
+    ))}
+  </select>
+</label>
 
         <label>
           Định dạng
           <select
-            required
-            disabled={!selectedRoom}
-            value={form.format}
-            onChange={(e) =>
-              updateForm("format", e.target.value)
-            }
-          >
-            <option value="">Chọn định dạng</option>
-            {(selectedRoom?.formats || []).map((format) => (
-              <option key={format} value={format}>
-                {format}
-              </option>
-            ))}
-            {editingShowtime &&
-              form.format &&
-              !selectedRoom?.formats?.includes(form.format) && (
-                <option value={form.format}>
-                  {form.format} · Định dạng hiện tại
-                </option>
-              )}
-          </select>
+  required
+  disabled={!form.roomId || saving}
+  value={form.format}
+  onChange={(e) =>
+    updateForm("format", e.target.value)
+  }
+>
+  <option value="">Chọn định dạng</option>
+
+  {(rooms.find(
+    room => String(room._id) === form.roomId
+  )?.supportedFormats || []).map(format => (
+    <option key={format} value={format}>
+      {format}
+    </option>
+  ))}
+</select>
         </label>
 
         <label>

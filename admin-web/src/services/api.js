@@ -60,12 +60,10 @@ async function request(endpoint, options = {}, token) {
     .catch(() => null);
 
   if (!response.ok) {
-    const error = new Error(
+    throw new Error(
       result?.message ||
         `Yêu cầu thất bại (${response.status})`
     );
-    error.status = response.status;
-    throw error;
   }
 
   return result;
@@ -311,74 +309,6 @@ export async function updateCinemaStatus(
       body: JSON.stringify({
         status,
       }),
-    }
-  );
-}
-
-export async function setDefaultCinema(id) {
-  return request(
-    `/api/cinemas/${encodeURIComponent(id)}/default`,
-    {
-      method: "PATCH",
-    }
-  );
-}
-
-// ==================== SCREENING ROOM MANAGEMENT ====================
-
-export async function getAdminScreeningRooms(cinemaId = "") {
-  const query = cinemaId
-    ? `?cinemaId=${encodeURIComponent(cinemaId)}`
-    : "";
-  const result = await request(
-    `/api/screening-rooms/manage/all${query}`
-  );
-
-  if (!result.success || !Array.isArray(result.data)) {
-    throw new Error("Không thể tải danh sách phòng chiếu.");
-  }
-
-  return result.data;
-}
-
-export async function createAdminScreeningRoom(data) {
-  return request("/api/screening-rooms", {
-    method: "POST",
-    body: JSON.stringify(data),
-  });
-}
-
-export async function initializeDefaultScreeningRooms() {
-  return request("/api/screening-rooms/initialize-default", {
-    method: "POST",
-  });
-}
-
-export async function updateAdminScreeningRoom(id, data) {
-  return request(
-    `/api/screening-rooms/${encodeURIComponent(id)}`,
-    {
-      method: "PUT",
-      body: JSON.stringify(data),
-    }
-  );
-}
-
-export async function updateAdminScreeningRoomStatus(id, status) {
-  return request(
-    `/api/screening-rooms/${encodeURIComponent(id)}/status`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ status }),
-    }
-  );
-}
-
-export async function deleteAdminScreeningRoom(id) {
-  return request(
-    `/api/screening-rooms/${encodeURIComponent(id)}`,
-    {
-      method: "DELETE",
     }
   );
 }
@@ -809,4 +739,351 @@ export async function changeAdminCustomerStatus(id, payload) {
   }
 
   return result.data;
+}
+
+// ==================== SINGLE CINEMA ====================
+
+function validatePrimaryCinemaResponse(result) {
+  const data = result?.data;
+
+  if (
+    result?.success !== true ||
+    !data ||
+    typeof data._id !== "string" ||
+    !/^[a-f0-9]{24}$/i.test(data._id) ||
+    data.isPrimary !== true ||
+    data.status !== "ACTIVE" ||
+    !Number.isSafeInteger(data.version) ||
+    data.version < 0
+  ) {
+    throw new Error("Dữ liệu rạp không hợp lệ.");
+  }
+
+  return data;
+}
+
+export async function getPrimaryCinema({ signal } = {}) {
+  const result = await request(
+    "/api/cinemas/manage/primary",
+    {
+      signal,
+      cache: "no-store"
+    }
+  );
+
+  return validatePrimaryCinemaResponse(result);
+}
+
+export async function updatePrimaryCinema(data, version) {
+  if (
+    !Number.isSafeInteger(version) ||
+    version < 0 ||
+    version >= Number.MAX_SAFE_INTEGER
+  ) {
+    throw new Error("Phiên bản dữ liệu không hợp lệ.");
+  }
+
+  const result = await request(
+    "/api/cinemas/manage/primary",
+    {
+      method: "PUT",
+      headers: {
+        "If-Match": `"${version}"`
+      },
+      body: JSON.stringify(data),
+      signal: AbortSignal.timeout(30000),
+      cache: "no-store"
+    }
+  );
+
+  return validatePrimaryCinemaResponse(result);
+}
+
+
+export async function updateCinemaOperatingStatus(
+  operatingStatus,
+  closureReason,
+  version
+) {
+  if (!["OPEN", "CLOSED"].includes(operatingStatus)) {
+    throw new Error("Trạng thái hoạt động không hợp lệ.");
+  }
+
+  if (
+    !Number.isSafeInteger(version) ||
+    version < 0 ||
+    version >= Number.MAX_SAFE_INTEGER
+  ) {
+    throw new Error("Phiên bản dữ liệu không hợp lệ.");
+  }
+
+  if (typeof closureReason !== "string") {
+    throw new Error("Lý do tạm ngừng không hợp lệ.");
+  }
+
+  const reason = closureReason.trim();
+
+  if (
+    operatingStatus === "CLOSED" &&
+    (reason.length < 5 || reason.length > 500)
+  ) {
+    throw new Error("Lý do tạm ngừng phải từ 5 đến 500 ký tự.");
+  }
+
+  if (operatingStatus === "OPEN" && reason !== "") {
+    throw new Error("Rạp đang mở không được có lý do tạm ngừng.");
+  }
+
+  const result = await request(
+    "/api/cinemas/manage/primary/operating-status",
+    {
+      method: "PATCH",
+      headers: {
+        "If-Match": `"${version}"`
+      },
+      body: JSON.stringify({
+        operatingStatus,
+        closureReason: reason
+      }),
+      signal: AbortSignal.timeout(30000),
+      cache: "no-store"
+    }
+  );
+
+  const data = validatePrimaryCinemaResponse(result);
+
+  if (
+    data.operatingStatus !== operatingStatus ||
+    data.closureReason !== reason
+  ) {
+    throw new Error(
+      "Không thể xác nhận trạng thái mới. Vui lòng tải lại dữ liệu."
+    );
+  }
+
+  return data;
+}
+
+
+export async function getPrimaryRooms({ signal } = {}) {
+  const result = await request(
+    "/api/cinemas/manage/primary/rooms",
+    {
+      method: "GET",
+      cache: "no-store",
+      signal
+    }
+  );
+
+  if (
+    result?.success !== true ||
+    !Array.isArray(result.data) ||
+    !result.summary ||
+    !result.cinema
+  ) {
+    throw new Error("Dữ liệu phòng chiếu không hợp lệ.");
+  }
+
+  return result;
+}
+
+export async function createPrimaryRoom(data) {
+  const result = await request(
+    "/api/cinemas/manage/primary/rooms",
+    {
+      method: "POST",
+      body: JSON.stringify(data)
+    }
+  );
+
+  if (result?.success !== true || !result.data?._id) {
+    throw new Error("Phản hồi tạo phòng không hợp lệ.");
+  }
+
+  return result.data;
+}
+
+export async function updatePrimaryRoom(id, data, version) {
+  if (
+    !/^[a-f0-9]{24}$/i.test(id) ||
+    !Number.isSafeInteger(version) ||
+    version < 0
+  ) {
+    throw new Error("Thông tin phiên bản phòng không hợp lệ.");
+  }
+
+  const result = await request(
+    `/api/cinemas/manage/primary/rooms/${id}`,
+    {
+      method: "PUT",
+      headers: {
+        "If-Match": `"${version}"`
+      },
+      body: JSON.stringify(data)
+    }
+  );
+
+  if (result?.success !== true || result.data?._id !== id) {
+    throw new Error("Phản hồi cập nhật phòng không hợp lệ.");
+  }
+
+  return result.data;
+}
+
+
+export async function updatePrimaryRoomStatus(
+  id,
+  status,
+  version
+) {
+  if (
+    !/^[a-f0-9]{24}$/i.test(id) ||
+    !["ACTIVE", "INACTIVE", "MAINTENANCE"].includes(status) ||
+    !Number.isSafeInteger(version) ||
+    version < 0 ||
+    version >= Number.MAX_SAFE_INTEGER
+  ) {
+    throw new Error("Thông tin cập nhật phòng không hợp lệ.");
+  }
+
+  const controller = new AbortController();
+
+  const timeout = setTimeout(
+    () => controller.abort(),
+    30000
+  );
+
+  try {
+    const result = await request(
+      `/api/cinemas/manage/primary/rooms/${id}/status`,
+      {
+        method: "PATCH",
+        headers: {
+          "If-Match": `"${version}"`
+        },
+        body: JSON.stringify({ status }),
+        signal: controller.signal
+      }
+    );
+
+    if (
+      result?.success !== true ||
+      result.data?._id !== id ||
+      result.data?.status !== status ||
+      !Number.isSafeInteger(result.data?.version)
+    ) {
+      throw new Error("Phản hồi cập nhật trạng thái không hợp lệ.");
+    }
+
+    return result.data;
+
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw new Error(
+        "Yêu cầu quá thời gian. Hãy đóng hộp thoại và làm mới danh sách trước khi thử lại."
+      );
+    }
+
+    throw error;
+
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+
+export async function getPrimaryRoomSeats(id, { signal } = {}) {
+  if (typeof id !== "string" || !/^[a-f0-9]{24}$/i.test(id)) {
+    throw new Error("ID phòng không hợp lệ.");
+  }
+
+  const result = await request(
+    `/api/cinemas/manage/primary/rooms/${id}/seats`,
+    {
+      signal,
+      cache: "no-store"
+    }
+  );
+
+  if (
+    result?.success !== true ||
+    result.room?._id !== id ||
+    !Number.isSafeInteger(result.room.version) ||
+    result.room.version < 0 ||
+    !Array.isArray(result.data) ||
+    result.data.length > 1000 ||
+    !result.summary
+  ) {
+    throw new Error("Dữ liệu sơ đồ ghế không hợp lệ.");
+  }
+
+  const permission = result.layoutPermission;
+
+  const validPermission =
+    permission !== null &&
+    typeof permission === "object" &&
+    !Array.isArray(permission) &&
+    typeof permission.editable === "boolean" &&
+    (
+      permission.editable
+        ? permission.code === null &&
+          permission.message === null
+        : typeof permission.code === "string" &&
+          permission.code.trim().length > 0 &&
+          typeof permission.message === "string" &&
+          permission.message.trim().length > 0
+    );
+
+  if (
+    !validPermission ||
+    !["ACTIVE", "DRAFT", "INACTIVE", "MAINTENANCE"]
+      .includes(result.room.status) ||
+    (
+      permission.editable === true &&
+      result.room.status === "ACTIVE"
+    )
+  ) {
+    throw new Error(
+      "Không thể xác nhận quyền chỉnh sửa sơ đồ ghế."
+    );
+  }
+
+  return result;
+}
+
+export async function savePrimaryRoomSeats(id, seats, version) {
+  if (
+    typeof id !== "string" ||
+    !/^[a-f0-9]{24}$/i.test(id) ||
+    !Array.isArray(seats) ||
+    seats.length > 1000 ||
+    !Number.isSafeInteger(version) ||
+    version < 0 ||
+    version >= Number.MAX_SAFE_INTEGER
+  ) {
+    throw new Error("Thông tin sơ đồ ghế không hợp lệ.");
+  }
+
+  const result = await request(
+    `/api/cinemas/manage/primary/rooms/${id}/seats`,
+    {
+      method: "PUT",
+      headers: {
+        "If-Match": `"${version}"`
+      },
+      body: JSON.stringify({ seats }),
+      signal: AbortSignal.timeout(60000),
+      cache: "no-store"
+    }
+  );
+
+  if (
+    result?.success !== true ||
+    result.room?._id !== id ||
+    result.room.version !== version + 1
+  ) {
+    throw new Error("Chưa xác nhận được kết quả lưu. Vui lòng tải lại.");
+  }
+
+  return result;
 }

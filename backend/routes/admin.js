@@ -8,6 +8,10 @@ const {
 } = require("../middleware/adminAuth");
 
 const Booking = require("../models/Booking");
+
+const {
+    findBookingForInternalUse
+} = require("../services/bookingArchiveService");
 const Movie = require("../models/Movie");
 const Cinema = require("../models/Cinema");
 const Showtime = require("../models/Showtime");
@@ -348,16 +352,42 @@ router.get("/bookings", async (req, res) => {
       filter.paymentStatus = paymentStatus;
     }
 
-    const [bookings, total] = await Promise.all([
-      Booking.find(filter)
-        .populate("userId", "fullName email phone")
-        .sort({ createdAt: -1, _id: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean(),
+    const rows = await Booking.aggregate([
+      { $match: filter },
+      { $set: { archived: false } },
+      {
+        $unionWith: {
+          coll: "bookings_archive",
+          pipeline: [
+            { $match: filter },
+            { $set: { archived: true } }
+          ]
+        }
+      },
+      {
+        $facet: {
+          data: [
+            { $sort: { createdAt: -1, _id: -1 } },
+            { $skip: (page - 1) * limit },
+            { $limit: limit }
+          ],
+          metadata: [
+            { $count: "total" }
+          ]
+        }
+      }
+    ]).read("primary").allowDiskUse(true);
 
-      Booking.countDocuments(filter),
-    ]);
+    const bookings = await Booking.populate(
+      rows[0]?.data || [],
+      {
+        path: "userId",
+        select: "fullName email phone",
+        options: { lean: true }
+      }
+    );
+
+    const total = rows[0]?.metadata?.[0]?.total || 0;
 
     return res.json({
       success: true,
@@ -389,9 +419,23 @@ router.get("/bookings/:id", async (req, res) => {
       });
     }
 
-    const booking = await Booking.findById(req.params.id)
-      .populate("userId", "fullName email phone")
-      .lean();
+    const result = await findBookingForInternalUse({
+      bookingId: req.params.id
+    });
+
+    const booking = result
+      ? await Booking.populate(
+          {
+            ...result.booking,
+            archived: result.archived
+          },
+          {
+            path: "userId",
+            select: "fullName email phone",
+            options: { lean: true }
+          }
+        )
+      : null;
 
     if (!booking) {
       return res.status(404).json({
@@ -421,6 +465,18 @@ router.patch("/bookings/:id/cancel", async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "ID đặt vé không hợp lệ.",
+      });
+    }
+
+    const existing = await findBookingForInternalUse({
+      bookingId: req.params.id
+    });
+
+    if (existing?.archived) {
+      return res.status(409).json({
+        success: false,
+        code: "ARCHIVED_BOOKING_READ_ONLY",
+        message: "Ve da luu tru, khong the huy."
       });
     }
 
