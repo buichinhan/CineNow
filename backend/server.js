@@ -1050,21 +1050,25 @@ const movies = movieTitles.length
   ? await Movie.find({
       title: { $in: movieTitles },
     })
-      .select('title poster posterUrl')
+      .select('_id title poster posterUrl')
       .lean()
   : [];
 
-// Tạo bảng tra cứu poster
+// Tạo bảng tra cứu phim
 const posterMap = new Map(
   movies.map((movie) => [
     movie.title,
     movie.posterUrl || movie.poster || '',
   ])
 );
+const movieIdMap = new Map(
+  movies.map((movie) => [movie.title, movie._id])
+);
 
-// Bổ sung poster vào từng vé
+// Bổ sung poster và mã phim vào từng vé
 const bookingsWithPoster = bookings.map((booking) => ({
   ...booking,
+  movieId: booking.movieId || movieIdMap.get(booking.movieTitle) || null,
   poster:
     booking.poster ||
     posterMap.get(booking.movieTitle) ||

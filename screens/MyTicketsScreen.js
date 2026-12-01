@@ -220,16 +220,9 @@ const renderTicket = ({ item }) => (
       <>
         <TicketDetailScreen
           ticket={currentTicket}
+          token={token}
           onBack={() => setSelectedTicket(null)}
           onOpenCancelModal={openCancelModal}
-          onRateMovie={(ticket) =>
-            Alert.alert(
-              'Đánh giá phim',
-              'Chức năng đánh giá "' +
-                ticket.movieTitle +
-                '" sẽ được bổ sung sau.'
-            )
-          }
         />
 
         <CancelModal

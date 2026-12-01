@@ -8,12 +8,13 @@ import {
   Image,
   StatusBar,
 } from 'react-native';
+import MovieReviewsSection from '../components/MovieReviewsSection';
 
 export default function TicketDetailScreen({
   ticket,
+  token,
   onBack,
   onOpenCancelModal,
-  onRateMovie,
 }) {
   if (!ticket) return null;
 
@@ -22,7 +23,7 @@ export default function TicketDetailScreen({
   const isCancelled = ticket.status === 'cancelled';
 
   const statusText = isConfirmed
-    ? 'SẮP TỚI'
+    ? 'ĐÃ XÁC NHẬN'
     : isUsed
       ? 'ĐÃ SỬ DỤNG'
       : 'ĐÃ HỦY';
@@ -177,6 +178,13 @@ export default function TicketDetailScreen({
           )}
         </View>
 
+        {ticket.status !== 'cancelled' && ticket.movieId && (
+          <MovieReviewsSection
+            movieId={ticket.movieId}
+            token={token}
+          />
+        )}
+
         {isConfirmed && (
           <TouchableOpacity
             style={styles.cancelButton}
@@ -184,16 +192,6 @@ export default function TicketDetailScreen({
             activeOpacity={0.8}
           >
             <Text style={styles.cancelButtonText}>Yêu cầu hủy vé</Text>
-          </TouchableOpacity>
-        )}
-
-        {isUsed && (
-          <TouchableOpacity
-            style={styles.rateButton}
-            onPress={() => onRateMovie?.(ticket)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.rateButtonText}>Đánh giá phim ⭐</Text>
           </TouchableOpacity>
         )}
 
@@ -504,20 +502,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   cancelButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: 'bold',
-  },
-  rateButton: {
-    backgroundColor: '#292929',
-    borderWidth: 1,
-    borderColor: '#E50914',
-    paddingVertical: 15,
-    borderRadius: 12,
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  rateButtonText: {
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: 'bold',
