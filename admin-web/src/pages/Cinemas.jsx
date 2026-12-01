@@ -24,6 +24,7 @@ import {
 import CinemaRooms from "./CinemaRooms";
 import CinemaSeats from "./CinemaSeats";
 import RoomMonitoring from "./RoomMonitoring";
+import TicketPricing from "./TicketPricing";
 import "./Cinemas.css";
 
 const MODULES = [
@@ -60,7 +61,7 @@ const MODULES = [
   {
     id: "pricing",
     title: "Cấu hình giá vé",
-    description: "Thiết lập giá vé và phụ phí",
+    description: "Thiết lập giá theo ghế, định dạng và ngày chiếu",
     icon: Ticket
   }
 ];
@@ -478,7 +479,9 @@ export default function Cinemas() {
         </div>
       )}
 
-      {section === "dashboard" ? (
+      {section === "pricing" ? (
+        <TicketPricing onBack={goBack} />
+      ) : section === "dashboard" ? (
         <>
           <div className="sc-hero">
             <div className="sc-hero-icon">
@@ -519,7 +522,7 @@ export default function Cinemas() {
           <div className="sc-grid">
             {MODULES.map(item => {
               const Icon = item.icon;
-              const ready = ["information", "rooms", "seats", "monitoring"].includes(item.id);
+              const ready = ["information", "rooms", "seats", "monitoring", "pricing"].includes(item.id);
 
               return (
                 <button

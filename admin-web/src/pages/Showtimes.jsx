@@ -1,5 +1,6 @@
 
 import { useEffect, useMemo, useState } from "react";
+import ShowtimePricingPreview from "./ShowtimePricingPreview";
 import {
   CalendarDays,
   ChevronLeft,
@@ -612,6 +613,14 @@ async function handleCreateShowtime(event) {
             }
           />
         </label>
+
+        {!editingShowtime && (
+          <ShowtimePricingPreview
+            format={form.format}
+            date={form.date}
+            roomId={form.roomId}
+          />
+        )}
 
         <label>
           Giá vé (VNĐ)

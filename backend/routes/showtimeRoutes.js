@@ -353,8 +353,145 @@ router.post(
  * 2. POST /api/showtimes
  * Tạo mới một lịch chiếu
  */
+/**
+ * V2.7.4C.1
+ * Read-only pricing preview.
+ * Does not create or update showtimes.
+ */
+router.post(
+  '/pricing-preview',
+  requireAuth,
+  requireAdmin,
+  async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+
+    try {
+      const {
+        readConfiguration
+      } = require('../services/ticketPricingStore');
+
+      const {
+        createPricingSnapshot
+      } = require('../services/ticketPricingSnapshotService');
+
+      const body = req.body;
+
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body) ||
+        Object.keys(body).length !== 2 ||
+        !Object.prototype.hasOwnProperty.call(body, 'format') ||
+        !Object.prototype.hasOwnProperty.call(body, 'date')
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_PRICING_PREVIEW_REQUEST',
+          message: 'Only format and date are accepted.'
+        });
+      }
+
+      if (
+        typeof body.format !== 'string' ||
+        !['2D', '3D'].includes(body.format) ||
+        typeof body.date !== 'string'
+      ) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_PRICING_PREVIEW_INPUT',
+          message: 'Invalid screening format or date.'
+        });
+      }
+
+      const {
+        validateDateKey
+      } = require('../services/ticketPricingEngine');
+
+      try {
+        validateDateKey(body.date);
+      } catch {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_SCREENING_DATE',
+          message: 'Invalid screening calendar date.'
+        });
+      }
+
+      const configuration = await readConfiguration();
+
+      if (
+        !configuration ||
+        !Number.isSafeInteger(configuration.version) ||
+        configuration.version < 1
+      ) {
+        return res.status(503).json({
+          success: false,
+          code: 'PRICING_CONFIGURATION_NOT_PERSISTED',
+          message: 'A saved pricing configuration is required.'
+        });
+      }
+
+      const snapshot = createPricingSnapshot({
+        configuration,
+        format: body.format,
+        showDate: body.date
+      });
+
+      return res.json({
+        success: true,
+        data: {
+          ...snapshot,
+          basePrice: snapshot.prices.NORMAL,
+          previewOnly: true
+        }
+      });
+
+    } catch (error) {
+      const status = error.statusCode || error.status;
+
+      if (status === 403) {
+        return res.status(403).json({
+          success: false,
+          code: 'PRICING_PREVIEW_NOT_AVAILABLE',
+          message: 'Pricing preview is unavailable in this environment.'
+        });
+      }
+
+      console.error(
+        'Pricing preview failed:',
+        error.code || error.name
+      );
+
+      return res.status(503).json({
+        success: false,
+        code: 'PRICING_PREVIEW_UNAVAILABLE',
+        message: 'Unable to load a valid pricing configuration.'
+      });
+    }
+  }
+);
+
 router.post('/', requireAuth, requireAdmin, enforceScreeningIdentity, async (req, res) => {
   try {
+    const {
+      getCreationPricingMode,
+      assertNoClientSnapshot,
+      resolveCreationPricing
+    } = require('../services/showtimePricingPolicy');
+
+    let automaticPricing;
+
+    try {
+      assertNoClientSnapshot(req.body);
+      automaticPricing = getCreationPricingMode();
+    } catch (error) {
+      return res.status(error.statusCode || 503).json({
+        success: false,
+        code: error.code || 'PRICING_POLICY_FAILED',
+        message: error.message
+      });
+    }
+
     const {
       movieId,
       cinemaId: requestedCinemaId,
@@ -385,9 +522,12 @@ router.post('/', requireAuth, requireAdmin, enforceScreeningIdentity, async (req
 
     if (SINGLE_CINEMA_SHOWTIME_WRITES) {
       if (
-        typeof price !== 'number' ||
-        !Number.isSafeInteger(price) ||
-        price <= 0
+        !automaticPricing &&
+        (
+          typeof price !== 'number' ||
+          !Number.isSafeInteger(price) ||
+          price <= 0
+        )
       ) {
         return res.status(400).json({
           success: false,
@@ -434,6 +574,24 @@ router.post('/', requireAuth, requireAdmin, enforceScreeningIdentity, async (req
         });
       }
 
+      let resolvedPricing;
+
+      try {
+        resolvedPricing = await resolveCreationPricing({
+          enabled: automaticPricing,
+          format,
+          date: schedule.normalized.date,
+          legacyPrice: price,
+          session
+        });
+      } catch (error) {
+        rejectSchedule(error.statusCode || 503, {
+          success: false,
+          code: error.code || 'PRICING_RESOLUTION_FAILED',
+          message: error.message
+        });
+      }
+
       const [created] = await Showtime.create([{
         movieId: schedule.movie.id,
         movieTitle: schedule.movie.title,
@@ -445,11 +603,14 @@ router.post('/', requireAuth, requireAdmin, enforceScreeningIdentity, async (req
         endTime: schedule.interval.endTime,
         durationMinutes: schedule.interval.durationMinutes,
         bufferMinutes: schedule.interval.bufferMinutes,
-        price,
+        price: resolvedPricing.price,
+        ...(resolvedPricing.pricingSnapshot ? {
+          pricingSnapshot: resolvedPricing.pricingSnapshot
+        } : {}),
         status: 'scheduled',
         times: [{
           time: schedule.interval.startTime,
-          price,
+          price: resolvedPricing.price,
           isAvailable: true
         }]
       }], { session });
@@ -832,6 +993,21 @@ router.get('/:id', async (req, res) => {
 });
 router.put('/:id', requireAuth, requireAdmin, enforceScreeningIdentity, async (req, res) => {
   try {
+    const {
+      assertNoClientSnapshot,
+      resolveUpdatePricing
+    } = require('../services/showtimePricingPolicy');
+
+    try {
+      assertNoClientSnapshot(req.body);
+    } catch (error) {
+      return res.status(error.statusCode || 400).json({
+        success: false,
+        code: error.code,
+        message: error.message
+      });
+    }
+
     const { id } = req.params;
     const {
       movieId,
@@ -943,9 +1119,7 @@ if (hasBookings) {
         ? currentShowtime.startTime
         : startTime;
 
-      const targetPrice = price === undefined
-        ? currentShowtime.price
-        : price;
+
 
       const targetFormat = format === undefined
         ? currentShowtime.format
@@ -955,16 +1129,54 @@ if (hasBookings) {
         ? currentShowtime.status
         : status;
 
-      if (
-        !Number.isSafeInteger(targetPrice) ||
-        targetPrice <= 0
-      ) {
-        rejectSchedule(400, {
+      let resolvedPricing;
+
+      try {
+        // Snapshot repricing protection.
+        // Keep the activation gate closed until all
+        // booking and payment consumers are ready.
+        const snapshotRepricingRequested =
+          currentShowtime.pricingSnapshot !== undefined &&
+          (
+            targetDate !== currentShowtime.date ||
+            targetFormat !== currentShowtime.format
+          );
+
+        if (snapshotRepricingRequested) {
+          const {
+            assertNoPricingObligations
+          } = require('../services/showtimePricingProtection');
+
+          await assertNoPricingObligations({
+            showtime: currentShowtime,
+            session
+          });
+
+          // A clean obligation check is not sufficient
+          // to authorize repricing across processes.
+          rejectSchedule(409, {
+            success: false,
+            code: 'SNAPSHOT_REPRICING_LOCKED',
+            message: 'Snapshot repricing is not enabled.'
+          });
+        }
+
+        resolvedPricing = resolveUpdatePricing({
+          currentShowtime,
+          targetDate,
+          targetFormat,
+          requestedPrice: price,
+          hasBookings
+        });
+      } catch (error) {
+        rejectSchedule(error.statusCode || 503, {
           success: false,
-          code: 'INVALID_PRICE',
-          message: 'Price must be a positive integer.'
+          code: error.code || 'UPDATE_PRICING_FAILED',
+          message: error.message
         });
       }
+
+      const targetPrice = resolvedPricing.price;
 
       if (
         typeof targetFormat !== 'string' ||
@@ -1040,9 +1252,7 @@ if (hasBookings) {
         });
       }
 
-      const updated = await Showtime.findByIdAndUpdate(
-        id,
-        {
+      currentShowtime.set({
           movieId: schedule.movie.id,
           movieTitle: hasBookings
             ? currentShowtime.movieTitle
@@ -1072,13 +1282,20 @@ if (hasBookings) {
             price: targetPrice,
             isAvailable: targetStatus === 'scheduled'
           }]
-        },
-        {
-          new: true,
-          runValidators: true,
-          session
-        }
-      );
+      });
+
+      if (resolvedPricing.pricingSnapshot) {
+        currentShowtime.set(
+          'pricingSnapshot',
+          resolvedPricing.pricingSnapshot
+        );
+      }
+
+      await currentShowtime.validate();
+
+      const updated = await currentShowtime.save({
+        session
+      });
 
       if (!updated) {
         rejectSchedule(404, {
@@ -1117,7 +1334,27 @@ if (hasBookings) {
       });
     }
     // Không cho thay đổi lịch chiếu khi đã có lịch sử đặt vé.
+if (currentShowtime.pricingSnapshot !== undefined) {
+  return res.status(503).json({
+    success: false,
+    code: 'SNAPSHOT_TRANSACTION_REQUIRED',
+    message: 'Snapshot updates require transactional scheduling.'
+  });
+}
+
 const hasBookings = await hasRelatedBookings(currentShowtime);
+
+if (
+  hasBookings &&
+  price !== undefined &&
+  price !== currentShowtime.price
+) {
+  return res.status(409).json({
+    success: false,
+    code: 'BOOKING_PRICE_PROTECTED',
+    message: 'Cannot change the price of a booked showtime.'
+  });
+}
 
 if (hasBookings) {
   if (
