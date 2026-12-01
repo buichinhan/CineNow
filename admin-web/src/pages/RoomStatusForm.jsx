@@ -56,6 +56,25 @@ export default function RoomStatusForm({
   const [requiresReload, setRequiresReload] = useState(false);
 
   const savingRef = useRef(false);
+  const [maintenanceReason, setMaintenanceReason] = useState("");
+  const [maintenanceConfirmed, setMaintenanceConfirmed] = useState(false);
+
+  const [reopenConfirmed, setReopenConfirmed] = useState(false);
+
+  const reopening =
+    room.status === "MAINTENANCE" &&
+    target === "ACTIVE";
+
+  const reopeningInvalid =
+    reopening && !reopenConfirmed;
+
+  const maintenanceInvalid =
+    target === "MAINTENANCE" &&
+    (
+      !maintenanceReason.trim() ||
+      maintenanceReason.trim().length > 500 ||
+      !maintenanceConfirmed
+    );
 
   const layoutReady =
     Number.isInteger(room.seats?.physicalCapacity) &&
@@ -94,7 +113,7 @@ export default function RoomStatusForm({
       savingRef.current ||
       requiresReload ||
       !OPTIONS.some(item => item.value === target) ||
-      getDisabledReason(target)
+      reopeningInvalid || maintenanceInvalid || getDisabledReason(target)
     ) {
       return;
     }
@@ -109,7 +128,15 @@ export default function RoomStatusForm({
       updated = await updatePrimaryRoomStatus(
         room._id,
         target,
-        room.version
+        room.version,
+        target === "MAINTENANCE"
+          ? {
+              reason: maintenanceReason,
+              confirmed: maintenanceConfirmed
+            }
+          : reopening
+            ? { confirmed: reopenConfirmed }
+            : null
       );
 
     } catch (err) {
@@ -199,6 +226,8 @@ export default function RoomStatusForm({
                   aria-pressed={target === item.value}
                   onClick={() => {
                     setTarget(item.value);
+                    setMaintenanceConfirmed(false);
+                    setReopenConfirmed(false);
                     setError("");
                   }}
                 >
@@ -225,6 +254,143 @@ export default function RoomStatusForm({
               );
             })}
           </div>
+
+          {reopening && (
+            <section style={{
+              display: "grid",
+              gap: 12,
+              padding: 16,
+              border: "1px solid #166534",
+              borderRadius: 10,
+              background: "rgba(34,197,94,0.06)"
+            }}>
+              <strong style={{ color: "#22c55e" }}>
+                Xác nhận kết thúc bảo trì
+              </strong>
+
+              <p style={{
+                fontSize: 13,
+                lineHeight: 1.6,
+                margin: 0
+              }}>
+                Kiểm tra thiết bị, sơ đồ ghế và các suất
+                chiếu bị ảnh hưởng trước khi mở lại phòng.
+                Các suất chiếu còn hợp lệ có thể tiếp tục
+                nhận đặt vé.
+              </p>
+
+              <label style={{
+                display: "grid",
+                gridTemplateColumns: "17px minmax(0, 1fr)",
+                gap: 10,
+                alignItems: "start",
+                fontSize: 13,
+                lineHeight: 1.5
+              }}>
+                <input
+                  type="checkbox"
+                  checked={reopenConfirmed}
+                  disabled={saving}
+                  onChange={event =>
+                    setReopenConfirmed(event.target.checked)
+                  }
+                  style={{
+                    width: 17,
+                    height: 17,
+                    margin: "2px 0 0",
+                    accentColor: "#22c55e"
+                  }}
+                  required
+                />
+                <span>
+                  Tôi xác nhận đã khắc phục sự cố,
+                  kiểm tra các suất chiếu bị ảnh hưởng
+                  và phòng đủ điều kiện hoạt động trở lại.
+                </span>
+              </label>
+            </section>
+          )}
+
+          {target === "MAINTENANCE" && (
+            <div style={{
+              display: "grid",
+              gap: 14,
+              padding: 16,
+              border: "1px solid #854d0e",
+              borderRadius: 12,
+              background: "rgba(245,158,11,0.06)"
+            }}>
+              <strong style={{ color: "#f59e0b" }}>
+                Bảo trì khẩn cấp
+              </strong>
+
+              <span style={{ fontSize: 14, lineHeight: 1.6 }}>
+                Phòng có thể còn suất chiếu hoặc khách đã mua vé.
+                Cần xử lý các suất chiếu và giao dịch bị ảnh hưởng.
+                Hệ thống không tự động hủy vé hoặc hoàn tiền.
+              </span>
+
+              <label htmlFor="maintenance-reason">
+                Lý do bảo trì *
+              </label>
+
+              <textarea
+                id="maintenance-reason"
+                value={maintenanceReason}
+                onChange={event =>
+                  setMaintenanceReason(event.target.value)
+                }
+                placeholder="Ví dụ: Máy chiếu gặp sự cố..."
+                maxLength={500}
+                rows={3}
+                required
+                disabled={saving}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: 12,
+                  borderRadius: 8,
+                  border: "1px solid #52525b",
+                  background: "#18181b",
+                  color: "#fafafa",
+                  resize: "vertical"
+                }}
+              />
+
+              <small style={{ color: "#a1a1aa" }}>
+                {maintenanceReason.length}/500 ký tự
+              </small>
+
+              <label style={{
+                display: "grid",
+                gridTemplateColumns: "17px minmax(0, 1fr)",
+                alignItems: "start",
+                gap: 10,
+                fontSize: 13,
+                lineHeight: 1.5
+              }}>
+                <input
+                  type="checkbox"
+                  checked={maintenanceConfirmed}
+                  style={{
+                    width: 17,
+                    height: 17,
+                    minWidth: 17,
+                    margin: "2px 0 0",
+                    flexShrink: 0,
+                    accentColor: "#e50914"
+                  }}
+                  disabled={saving}
+                  onChange={event =>
+                    setMaintenanceConfirmed(event.target.checked)
+                  }
+                  required
+                />
+                Tôi xác nhận cần tạm khóa phòng để bảo trì
+                và chịu trách nhiệm xử lý các suất chiếu bị ảnh hưởng.
+              </label>
+            </div>
+          )}
 
           <div className="cr-form-note">
             {target === "ACTIVE"
@@ -258,6 +424,8 @@ export default function RoomStatusForm({
                 saving ||
                 requiresReload ||
                 !target ||
+                reopeningInvalid ||
+                maintenanceInvalid ||
                 Boolean(getDisabledReason(target))
               }
             >

@@ -1,4 +1,4 @@
-﻿"use strict";
+"use strict";
 
 const mongoose = require("mongoose");
 
@@ -95,6 +95,19 @@ const roomSchema = new mongoose.Schema(
             enum: ROOM_STATUSES,
             required: true,
             default: "DRAFT"
+        },
+
+        maintenanceReason: {
+            type: String,
+            cast: false,
+            trim: true,
+            maxlength: 500,
+            default: ""
+        },
+
+        maintenanceStartedAt: {
+            type: Date,
+            default: null
         },
 
         mutationVersion: {

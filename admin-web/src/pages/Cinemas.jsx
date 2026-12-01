@@ -23,6 +23,7 @@ import {
 
 import CinemaRooms from "./CinemaRooms";
 import CinemaSeats from "./CinemaSeats";
+import RoomMonitoring from "./RoomMonitoring";
 import "./Cinemas.css";
 
 const MODULES = [
@@ -518,7 +519,7 @@ export default function Cinemas() {
           <div className="sc-grid">
             {MODULES.map(item => {
               const Icon = item.icon;
-              const ready = ["information", "rooms", "seats"].includes(item.id);
+              const ready = ["information", "rooms", "seats", "monitoring"].includes(item.id);
 
               return (
                 <button
@@ -546,6 +547,17 @@ export default function Cinemas() {
         <CinemaRooms onBack={goBack} />
       ) : section === "seats" ? (
         <CinemaSeats onBack={goBack} />
+       ) : section === "monitoring" ? (
+         <div>
+           <button
+             type="button"
+             className="rm-back-button"
+             onClick={goBack}
+           >
+             ← Quay lại quản lý rạp
+           </button>
+           <RoomMonitoring />
+         </div>
       ) : (
         <section className="sc-panel">
           <div className="sc-panel-header">
