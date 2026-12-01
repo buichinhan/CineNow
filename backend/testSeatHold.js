@@ -1,3 +1,228 @@
+/* C5F2B_SEAT_REGRESSION */
+if (process.argv.includes("--safety-regression")) {
+  const assert = require("node:assert/strict");
+  const crypto = require("node:crypto");
+
+  const {
+    holdSeats,
+    releaseSeats,
+    assertHoldOwnership
+  } = require("./services/seatHoldService");
+
+  const screening = {
+    cinemaName: "Regression Cinema " + crypto.randomUUID(),
+    room: "Room 01",
+    date: "01.01.2099",
+    time: "19:00"
+  };
+
+  const owner = "672000000000000000000001";
+  const other = "672000000000000000000002";
+
+  const layout = {
+    roomId: "672000000000000000000003",
+    rows: [{
+      row: "A",
+      price: 75000,
+      seats: [
+        { id: "A1", status: "available", price: 75000 },
+        { id: "A2", status: "available", price: 75000 },
+        { id: "A3", status: "available", price: 75000 },
+        { id: "A4", status: "inactive", price: 75000 }
+      ]
+    }]
+  };
+
+  let passed = 0;
+
+  function test(name, fn) {
+    fn();
+    passed++;
+    console.log("[PASS]", name);
+  }
+
+  function hold(seats, extra = {}) {
+    return holdSeats({
+      ...screening,
+      seats,
+      userId: owner,
+      durationSeconds: 300,
+      initialLayout: layout,
+      bookedSeatsList: [],
+      ...extra
+    });
+  }
+
+  function reject(result, code) {
+    assert.equal(result.success, false);
+    if (code) assert.equal(result.code, code);
+  }
+
+  let token;
+
+  test("Empty selection rejected", () => {
+    reject(hold([]));
+  });
+
+  test("Duplicate seats rejected", () => {
+    reject(hold(["A1", "A1"]), "INVALID_HOLD_REQUEST");
+  });
+
+  test("Invalid duration rejected", () => {
+    reject(
+      hold(["A1"], { durationSeconds: 301 }),
+      "INVALID_HOLD_REQUEST"
+    );
+  });
+
+  test("Unknown seat rejected", () => {
+    reject(hold(["Z99"]), "SEAT_NOT_FOUND");
+  });
+
+  test("Inactive seat rejected", () => {
+    reject(hold(["A4"]), "SEAT_NOT_AVAILABLE");
+  });
+
+  test("Booked seat rejected", () => {
+    reject(
+      hold(["A3"], { bookedSeatsList: ["A3"] }),
+      "SEAT_ALREADY_BOOKED"
+    );
+  });
+
+  test("Valid hold created", () => {
+    const result = hold(["A1"]);
+    assert.equal(result.success, true);
+    token = result.data.holdToken;
+    assert.match(token, /^hold_[a-f0-9-]{36}$/i);
+  });
+
+  test("Owner can access hold", () => {
+    const result = assertHoldOwnership({
+      ...screening,
+      userId: owner,
+      holdToken: token,
+      seats: ["A1"]
+    });
+
+    assert.deepEqual(result.seats, ["A1"]);
+  });
+
+  test("Another user cannot access hold", () => {
+    assert.throws(() => assertHoldOwnership({
+      ...screening,
+      userId: other,
+      holdToken: token
+    }), { code: "HOLD_ACCESS_DENIED" });
+  });
+
+  test("Missing identity rejected", () => {
+    assert.throws(() => assertHoldOwnership({
+      ...screening,
+      holdToken: token
+    }), { code: "AUTH_REQUIRED" });
+  });
+
+  test("Wrong screening rejected", () => {
+    assert.throws(() => assertHoldOwnership({
+      ...screening,
+      room: "Room 02",
+      userId: owner,
+      holdToken: token
+    }), { code: "HOLD_SCREENING_MISMATCH" });
+  });
+
+  test("Unowned seat rejected", () => {
+    assert.throws(() => assertHoldOwnership({
+      ...screening,
+      userId: owner,
+      holdToken: token,
+      seats: ["A2"]
+    }), { code: "HOLD_SEAT_MISMATCH" });
+  });
+
+  test("Competing hold rejected", () => {
+    reject(
+      hold(["A1"], { userId: other }),
+      "SEAT_ALREADY_HELD"
+    );
+  });
+
+  test("Stolen token rejected", () => {
+    reject(
+      hold(["A1"], {
+        userId: other,
+        holdToken: token
+      }),
+      "INVALID_HOLD_TOKEN"
+    );
+  });
+
+  test("Owner can renew hold", () => {
+    const result = hold(["A1"], { holdToken: token });
+    assert.equal(result.success, true);
+    assert.equal(result.data.holdToken, token);
+  });
+
+  test("Release successful", () => {
+    const result = releaseSeats({
+      ...screening,
+      holdToken: token
+    });
+
+    assert.equal(result.success, true);
+  });
+
+  test("Released token cannot be reused", () => {
+    assert.throws(() => assertHoldOwnership({
+      ...screening,
+      userId: owner,
+      holdToken: token
+    }), { code: "HOLD_EXPIRED" });
+  });
+
+  test("Released seat can be held again", () => {
+    const result = hold(["A1"], { userId: other });
+    assert.equal(result.success, true);
+
+    releaseSeats({
+      ...screening,
+      holdToken: result.data.holdToken
+    });
+  });
+
+  test("Expired hold rejected", () => {
+    const originalNow = Date.now;
+    const start = originalNow();
+
+    try {
+      Date.now = () => start;
+
+      const result = hold(["A2"], {
+        durationSeconds: 1
+      });
+
+      assert.equal(result.success, true);
+
+      Date.now = () => start + 2000;
+
+      assert.throws(() => assertHoldOwnership({
+        ...screening,
+        userId: owner,
+        holdToken: result.data.holdToken
+      }), { code: "HOLD_EXPIRED" });
+
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+
+  console.log("SEAT HOLD TESTS:", passed + "/19");
+  assert.equal(passed, 19);
+  console.log("RESULT: PASS");
+  process.exit(0);
+
+} else {
 /**
  * TEST SEAT HOLD: KIỂM THỬ CHỨC NĂNG GIỮ GHẾ TẠM THỜI & KIỂM SOÁT ĐỒNG THỜI
  * Chạy lệnh: node backend/testSeatHold.js
@@ -315,3 +540,5 @@ async function runTests() {
 }
 
 runTests();
+
+}

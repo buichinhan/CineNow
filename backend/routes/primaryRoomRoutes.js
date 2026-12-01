@@ -303,7 +303,7 @@ function getSingleCinemaRoomPolicy() {
 
         // Production remains locked until migration
         // verification is integrated.
-        migrationVerified: false
+        migrationVerified: require("../services/singleCinemaMigrationVerification").isProductionMigrationVerified()
     });
 }
 

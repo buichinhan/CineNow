@@ -16,6 +16,12 @@ const {
 
 const router = express.Router();
 
+const {
+  paymentMaintenanceGuard
+} = require('../services/paymentMaintenanceGuard');
+
+router.use(paymentMaintenanceGuard);
+
 function releaseIntentSeats(intent, session) {
   const options = session ? { session } : {};
   return SeatReservation.deleteMany({ bookingId: intent.bookingId }, options);

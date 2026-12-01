@@ -5,6 +5,104 @@ const {
     assertRehearsalDatabase
 } = require("./singleCinemaMigrationPolicy");
 
+const crypto = require("node:crypto");
+const { EJSON } = require("mongoose").mongo.BSON;
+
+async function snapshotPreservedData(db, session) {
+    const result = {};
+
+    for (const name of POLICY.preserve) {
+        const hash = crypto.createHash("sha256");
+
+        const cursor = db.collection(name)
+            .find({}, { session })
+            .sort({ _id: 1 });
+
+        let count = 0;
+
+        try {
+            for await (const document of cursor) {
+                count++;
+
+                if (count > 10000) {
+                    throw new Error(
+                        "PRESERVE_LIMIT_EXCEEDED: " + name
+                    );
+                }
+
+                hash.update(
+                    EJSON.stringify(document, {
+                        relaxed: false
+                    })
+                );
+
+                hash.update("\n");
+            }
+        } finally {
+            await cursor.close();
+        }
+
+        result[name] = {
+            count,
+            hash: hash.digest("hex")
+        };
+    }
+
+    return result;
+}
+
+function assertPreservedData(before, after) {
+    for (const name of POLICY.preserve) {
+        if (
+            !before[name] ||
+            !after[name] ||
+            before[name].count !== after[name].count ||
+            before[name].hash !== after[name].hash
+        ) {
+            throw new Error(
+                "PRESERVED_DATA_CHANGED: " + name
+            );
+        }
+    }
+
+    return true;
+}
+
+function documentDigest(documents) {
+    const hash = crypto.createHash("sha256");
+
+    const serialized = documents.map(document =>
+        EJSON.stringify(document, { relaxed: false })
+    ).sort();
+
+    for (const document of serialized) {
+        hash.update(document);
+        hash.update("\n");
+    }
+
+    return hash.digest("hex");
+}
+
+async function assertArchiveIntegrity(
+    collection,
+    expected,
+    session
+) {
+    const actual = await collection.find(
+        {},
+        { session }
+    ).limit(10001).toArray();
+
+    if (
+        actual.length !== expected.length ||
+        documentDigest(actual) !== documentDigest(expected)
+    ) {
+        throw new Error("ARCHIVE_INTEGRITY_MISMATCH");
+    }
+
+    return true;
+}
+
 async function executeRehearsalMigration({
     client,
     databaseName,
@@ -22,6 +120,12 @@ async function executeRehearsalMigration({
     if (!client || !targetData) {
         throw new Error("INVALID_MIGRATION_INPUT");
     }
+
+    const {
+        validateMigrationTarget
+    } = require("./singleCinemaMigrationTargetValidator");
+
+    validateMigrationTarget(targetData);
 
     const db = client.db(databaseName);
 
@@ -69,6 +173,9 @@ async function executeRehearsalMigration({
     try {
         return await session.withTransaction(
             async () => {
+                const preservedBefore =
+                    await snapshotPreservedData(db, session);
+
                 const result = {
                     database: databaseName,
                     archived: {},
@@ -126,6 +233,12 @@ async function executeRehearsalMigration({
                             );
                         }
                     }
+
+                    await assertArchiveIntegrity(
+                        archiveCollection,
+                        documents,
+                        session
+                    );
 
                     const deleted =
                         await sourceCollection.deleteMany(
@@ -192,6 +305,26 @@ async function executeRehearsalMigration({
                         );
                     }
                 }
+
+                const preservedAfter =
+                    await snapshotPreservedData(db, session);
+
+                assertPreservedData(
+                    preservedBefore,
+                    preservedAfter
+                );
+
+                for (const name of required) {
+                    await assertArchiveIntegrity(
+                        db.collection(name),
+                        targetData[name],
+                        session
+                    );
+                }
+
+                result.archiveIntegrityVerified = true;
+                result.targetIntegrityVerified = true;
+                result.preservedDataVerified = true;
 
                 return result;
             },

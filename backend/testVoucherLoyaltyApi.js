@@ -1,3 +1,234 @@
+/* C5F2B_VOUCHER_REGRESSION */
+if (process.argv.includes("--safety-regression")) {
+  const assert = require("node:assert/strict");
+  const http = require("node:http");
+  const crypto = require("node:crypto");
+
+  process.env.NODE_ENV = "test";
+  process.env.MONGODB_URI =
+    "mongodb://127.0.0.1:1/cinenow_blocked";
+  process.env.MONGODB_ATLAS_URI =
+    process.env.MONGODB_URI;
+  process.env.JWT_SECRET =
+    crypto.randomBytes(32).toString("hex");
+  process.env.CINENOW_SINGLE_CINEMA_DEV = "false";
+  process.env.CINENOW_SINGLE_CINEMA_PRODUCTION = "false";
+  process.env.CINENOW_PRODUCTION_WRITE_GATE = "false";
+  process.env.CINENOW_PAYMENT_MAINTENANCE = "false";
+  process.env.SEPAY_PAYMENTS_ENABLED = "false";
+
+  const mongoose = require("mongoose");
+
+  mongoose.connect = async () => {
+    throw new Error("DATABASE_CONNECTION_BLOCKED");
+  };
+
+  const app = require("./server");
+  const { sampleVouchers } = require("./seedVouchers");
+
+  async function run() {
+    const server = http.createServer(app);
+
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+
+    const base =
+      "http://127.0.0.1:" + server.address().port;
+
+    const code = "REGRESSION_" + crypto.randomUUID();
+
+    const fixture = {
+      code: code.toUpperCase(),
+      title: "Regression voucher",
+      isActive: true,
+      startDate: new Date(Date.now() - 86400000),
+      endDate: new Date(Date.now() + 86400000),
+      totalLimit: 100,
+      usedCount: 0,
+      usageLimitPerUser: 1,
+      minOrderAmount: 50000,
+      discountType: "FIXED_AMOUNT",
+      discountValue: 20000,
+      applicableCinemas: [],
+      applicableFormats: []
+    };
+
+    sampleVouchers.push(fixture);
+
+    let passed = 0;
+
+    async function check(name, path, status, body, headers = {}) {
+      const response = await fetch(base + path, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...headers
+        },
+        ...(body === undefined ? {} : {
+          body: JSON.stringify(body)
+        }),
+        signal: AbortSignal.timeout(5000)
+      });
+
+      const data = await response.json();
+
+      assert.equal(response.status, status, name);
+      assert.equal(data.success, status < 400, name);
+
+      passed++;
+      console.log("[PASS]", name);
+
+      return data;
+    }
+
+    function validate(name, status, extra = {}) {
+      return check(
+        name,
+        "/api/vouchers/validate",
+        status,
+        {
+          code,
+          orderAmount: 100000,
+          ...extra
+        }
+      );
+    }
+
+    try {
+      await validate("Missing voucher code", 400, {
+        code: ""
+      });
+
+      await validate("Unknown voucher", 404, {
+        code: crypto.randomUUID()
+      });
+
+      const fixed = await validate(
+        "Valid fixed voucher", 200
+      );
+
+      assert.equal(fixed.data.discountAmount, 20000);
+      assert.equal(fixed.data.finalAmount, 80000);
+
+      await validate("Minimum order enforced", 400, {
+        orderAmount: 49999
+      });
+
+      fixture.isActive = false;
+      await validate("Inactive voucher rejected", 400);
+      fixture.isActive = true;
+
+      fixture.endDate = new Date(Date.now() - 1000);
+      await validate("Expired voucher rejected", 400);
+      fixture.endDate = new Date(Date.now() + 86400000);
+
+      fixture.startDate = new Date(Date.now() + 3600000);
+      await validate("Future voucher rejected", 400);
+      fixture.startDate = new Date(Date.now() - 86400000);
+
+      fixture.usedCount = 100;
+      await validate("Usage limit enforced", 400);
+      fixture.usedCount = 0;
+
+      fixture.applicableCinemas = ["Regression Cinema"];
+
+      await validate("Wrong cinema rejected", 400, {
+        cinema: "Other Cinema"
+      });
+
+      fixture.applicableCinemas = [];
+
+      fixture.applicableFormats = ["3D"];
+
+      await validate("Wrong format rejected", 400, {
+        format: "2D"
+      });
+
+      fixture.applicableFormats = [];
+
+      fixture.discountType = "PERCENTAGE";
+      fixture.discountValue = 50;
+      fixture.maxDiscountAmount = 30000;
+
+      const percent = await validate(
+        "Percentage discount cap", 200
+      );
+
+      assert.equal(percent.data.discountAmount, 30000);
+      assert.equal(percent.data.finalAmount, 70000);
+
+      fixture.discountType = "FREE_ITEM";
+      fixture.freeItemName = "Popcorn";
+
+      const free = await validate("Free item voucher", 200);
+
+      assert.equal(free.data.discountAmount, 0);
+      assert.equal(free.data.freeItem, "Popcorn");
+
+      await check(
+        "Loyalty balance requires authentication",
+        "/api/loyalty/balance",
+        401
+      );
+
+      await check(
+        "Loyalty history requires authentication",
+        "/api/loyalty/history",
+        401
+      );
+
+      await check(
+        "Loyalty calculation requires authentication",
+        "/api/loyalty/calculate",
+        401,
+        { pointsToUse: 10, orderAmount: 100000 }
+      );
+
+      await check(
+        "Voucher claim requires authentication",
+        "/api/vouchers/claim",
+        401,
+        { code }
+      );
+
+      process.env.CINENOW_SINGLE_CINEMA_DEV = "true";
+
+      await validate("Unready voucher API blocked", 503);
+
+      await check(
+        "Unready loyalty API blocked",
+        "/api/loyalty/balance",
+        503
+      );
+
+      assert.equal(mongoose.connection.readyState, 0);
+      assert.equal(fixture.usedCount, 0);
+      assert.equal(passed, 18);
+
+      console.log("VOUCHER LOYALTY TESTS:", passed + "/18");
+      console.log("DATABASE CONNECTION: NONE");
+      console.log("RESULT: PASS");
+
+    } finally {
+      const index = sampleVouchers.indexOf(fixture);
+
+      if (index >= 0) {
+        sampleVouchers.splice(index, 1);
+      }
+
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+
+  run().then(() => process.exit(0)).catch(error => {
+    console.error(error);
+    process.exit(1);
+  });
+
+} else {
 /**
  * TEST SUITE: KIỂM THỬ CHỨC NĂNG VOUCHER & ĐIỂM THÀNH VIÊN - CINENOW
  * Bao gồm đầy đủ 13 trường hợp kiểm thử theo yêu cầu:
@@ -627,3 +858,5 @@ runTestSuite().catch((err) => {
   console.error('Lỗi khi chạy test suite:', err);
   process.exit(1);
 });
+
+}

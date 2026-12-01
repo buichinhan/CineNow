@@ -77,8 +77,23 @@ function resolvePolicy({
     });
 }
 
+function isSingleCinemaReady({
+    connected,
+    policy
+} = {}) {
+    return (
+        connected === true &&
+        policy?.enabled === true &&
+        policy?.dynamicSeats === true &&
+        policy?.showtimeWrites === true &&
+        policy?.roomWrites === true &&
+        policy?.seatLayoutWrites === true
+    );
+}
+
 module.exports = {
     DATABASES,
     resolveMode,
-    resolvePolicy
+    resolvePolicy,
+    isSingleCinemaReady
 };

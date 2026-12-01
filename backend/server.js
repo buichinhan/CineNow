@@ -141,15 +141,24 @@ function getServerSingleCinemaPolicy() {
   return resolveSingleCinemaPolicy({
     env: process.env,
     databaseName: mongoose.connection.name,
-    migrationVerified: false
+    migrationVerified: require("./services/singleCinemaMigrationVerification").isProductionMigrationVerified()
   });
 }
 
 function singleCinemaRequested() {
   return (
+    process.env.NODE_ENV === 'production' ||
     process.env.CINENOW_SINGLE_CINEMA_DEV === 'true' ||
     process.env.CINENOW_SINGLE_CINEMA_PRODUCTION === 'true'
   );
+}
+
+function singleCinemaReady() {
+  return require('./services/singleCinemaModePolicy')
+    .isSingleCinemaReady({
+      connected: mongoose.connection.readyState === 1,
+      policy: getServerSingleCinemaPolicy()
+    });
 }
 
 function singleCinemaOperatingEnabled() {
@@ -305,7 +314,7 @@ async function requireDynamicScreeningIdentity(req, res, next) {
 
   if (
     mongoose.connection.readyState !== 1 ||
-    mongoose.connection.name !== 'cinenow_single_cinema_test'
+    !getServerSingleCinemaPolicy().dynamicSeats
   ) {
     return res.status(503).json({
       success: false,
@@ -413,6 +422,32 @@ const MONGODB_URI = process.env.MONGODB_URI;
 
 app.use(cors());
 
+const {
+  isPaymentMaintenanceEnabled
+} = require('./services/paymentMaintenanceGuard');
+
+app.use((req, res, next) => {
+  if (!isPaymentMaintenanceEnabled()) {
+    return next();
+  }
+
+  if (
+    req.method === 'GET' &&
+    req.path === '/api/health'
+  ) {
+    return next();
+  }
+
+  res.set('Cache-Control', 'no-store');
+  res.set('Retry-After', '60');
+
+  return res.status(503).json({
+    success: false,
+    code: 'SYSTEM_MAINTENANCE',
+    message: 'System temporarily unavailable.'
+  });
+});
+
 app.use((req, res, next) => {
   if (!singleCinemaRequested()) {
     return next();
@@ -425,13 +460,7 @@ app.use((req, res, next) => {
     return next();
   }
 
-  const policy = getServerSingleCinemaPolicy();
-
-  if (
-    mongoose.connection.readyState !== 1 ||
-    !policy.enabled ||
-    !policy.dynamicSeats
-  ) {
+  if (!singleCinemaReady()) {
     res.set('Cache-Control', 'no-store');
 
     return res.status(503).json({
@@ -480,7 +509,7 @@ app.locals.isMongoConnected = false;
 // ====================== SEED DATABASE ======================
 
 async function seedDatabaseIfEmpty() {
-  if (singleCinemaRequested()) {
+  if (!getServerSingleCinemaPolicy().allowLegacySeed) {
     console.log('Single Cinema: automatic seed disabled.');
     return;
   }
@@ -527,15 +556,23 @@ async function seedDatabaseIfEmpty() {
 
 app.get('/api/health', (req, res) => {
   const connected = mongoose.connection.readyState === 1;
+  const requested = singleCinemaRequested();
 
-  return res.status(connected ? 200 : 503).json({
-    success: connected,
-    message: connected
+  const ready = connected &&
+    !isPaymentMaintenanceEnabled() &&
+    (!requested || singleCinemaReady());
+
+  res.set('Cache-Control', 'no-store');
+
+  return res.status(ready ? 200 : 503).json({
+    success: ready,
+    message: ready
       ? 'CineNow API đang hoạt động'
-      : 'CineNow API đang chạy nhưng MongoDB chưa sẵn sàng',
+      : 'CineNow API chưa sẵn sàng',
     database: connected
       ? 'MongoDB Connected'
       : 'Disconnected',
+    readiness: ready ? 'READY' : 'NOT_READY'
   });
 });
 
@@ -2289,6 +2326,28 @@ app.use((error, req, res, next) => {
 
 // ====================== MONGODB CONNECTION ======================
 
+const migrationVerificationLifecycle = require(
+  './services/singleCinemaMigrationVerification'
+);
+
+async function refreshProductionMigrationState() {
+  const verified = await migrationVerificationLifecycle
+    .refreshProductionMigrationVerification(
+      mongoose.connection
+    );
+
+  if (
+    process.env.CINENOW_SINGLE_CINEMA_PRODUCTION === 'true'
+  ) {
+    console.log(
+      'Production migration verification:',
+      verified ? 'VERIFIED' : 'LOCKED'
+    );
+  }
+
+  return verified;
+}
+
 async function connectDatabase() {
   if (!MONGODB_URI) {
     console.error(
@@ -2316,6 +2375,8 @@ async function connectDatabase() {
 
     await seedDatabaseIfEmpty();
   } catch (error) {
+    migrationVerificationLifecycle
+      .invalidateProductionMigrationVerification();
     isMongoConnected = false;
     app.locals.isMongoConnected = false;
 
@@ -2328,6 +2389,8 @@ async function connectDatabase() {
 
 // Theo dõi trạng thái kết nối khi MongoDB ngắt hoặc kết nối lại.
 mongoose.connection.on('disconnected', () => {
+  migrationVerificationLifecycle
+    .invalidateProductionMigrationVerification();
   isMongoConnected = false;
   app.locals.isMongoConnected = false;
 
@@ -2335,6 +2398,14 @@ mongoose.connection.on('disconnected', () => {
 });
 
 mongoose.connection.on('connected', () => {
+  refreshProductionMigrationState().catch(() => {
+    migrationVerificationLifecycle
+      .invalidateProductionMigrationVerification();
+
+    console.error(
+      'Production migration verification failed.'
+    );
+  });
   isMongoConnected = true;
   app.locals.isMongoConnected = true;
 
