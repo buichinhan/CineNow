@@ -5,6 +5,19 @@ const {
     assertRehearsalDatabase
 } = require("./singleCinemaMigrationPolicy");
 
+const {
+    captureMigrationSnapshot,
+    verifyExpectedSchema
+} = require("./singleCinemaMigrationEvidence");
+
+const {
+    insertPendingManifest
+} = require("./singleCinemaPendingManifest");
+
+const {
+    RELEASE_PLAN
+} = require("./singleCinemaProductionReleasePlan");
+
 const crypto = require("node:crypto");
 const { EJSON } = require("mongoose").mongo.BSON;
 
@@ -106,8 +119,12 @@ async function assertArchiveIntegrity(
 async function executeRehearsalMigration({
     client,
     databaseName,
-    targetData
+    targetData,
+    writePendingManifest = false
 }) {
+    if (typeof writePendingManifest !== "boolean") {
+        throw new Error("INVALID_MANIFEST_MODE");
+    }
     assertRehearsalDatabase(databaseName);
 
     if (
@@ -120,7 +137,8 @@ async function executeRehearsalMigration({
     return executeMigrationTransaction({
         client,
         databaseName,
-        targetData
+        targetData,
+        writePendingManifest
     });
 }
 
@@ -158,8 +176,26 @@ async function executeProductionMigration({
         targetData
     });
 
-    // Independent operational evidence and atomic
-    // manifest integration are mandatory before release.
+    return executeAuthorizedProductionTransaction({
+        client,
+        databaseName,
+        targetData
+    });
+}
+
+async function executeAuthorizedProductionTransaction({
+    client,
+    databaseName,
+    targetData
+}) {
+    const {
+        assertProductionExecutionAllowed
+    } = require("./singleCinemaProductionReleasePlan");
+
+    assertProductionExecutionAllowed();
+
+    // Fail closed until the final operational gate
+    // has been independently verified.
     throw new Error("PRODUCTION_OPERATIONAL_GATE_REQUIRED");
 }
 
@@ -169,7 +205,7 @@ async function executeMigrationTransaction({
     client,
     databaseName,
     targetData,
-    finalizeMigration
+    writePendingManifest = false
 }) {
     const production =
         databaseName === POLICY.productionDatabase;
@@ -181,11 +217,9 @@ async function executeMigrationTransaction({
 
         assertProductionExecutionAllowed();
 
-        if (typeof finalizeMigration !== "function") {
-            throw new Error("ATOMIC_FINALIZER_REQUIRED");
+        if (writePendingManifest !== true) {
+            throw new Error("ATOMIC_MANIFEST_REQUIRED");
         }
-    } else if (finalizeMigration !== undefined) {
-        throw new Error("REHEARSAL_FINALIZER_FORBIDDEN");
     }
 
     if (!client || !targetData) {
@@ -229,6 +263,7 @@ async function executeMigrationTransaction({
 
     for (const name of [
         ...required,
+        ...POLICY.preserve,
         ...Object.keys(POLICY.archiveBeforeReset),
         ...Object.values(POLICY.archiveBeforeReset)
     ]) {
@@ -239,11 +274,32 @@ async function executeMigrationTransaction({
         }
     }
 
+    let schemaEvidence = null;
+
+    if (writePendingManifest) {
+        if (!names.has("migrationmanifests")) {
+            throw new Error(
+                "MANIFEST_COLLECTION_MISSING"
+            );
+        }
+
+        schemaEvidence = await verifyExpectedSchema(
+            db,
+            RELEASE_PLAN.expectedSchemaFingerprint
+        );
+    }
+
     const session = client.startSession();
 
     try {
         return await session.withTransaction(
             async () => {
+                const before = writePendingManifest
+                    ? await captureMigrationSnapshot(
+                        db, { session }
+                    )
+                    : null;
+
                 const preservedBefore =
                     await snapshotPreservedData(db, session);
 
@@ -397,17 +453,21 @@ async function executeMigrationTransaction({
                 result.targetIntegrityVerified = true;
                 result.preservedDataVerified = true;
 
-                if (production) {
-                    const {
-                        finalizeAtomicMigration
-                    } = require("./singleCinemaAtomicManifest");
+                if (writePendingManifest) {
+                    const after =
+                        await captureMigrationSnapshot(
+                            db, { session }
+                        );
 
-                    await finalizeAtomicMigration({
-                        db,
-                        session,
-                        result,
-                        finalizeMigration
-                    });
+                    result.manifest =
+                        await insertPendingManifest({
+                            db,
+                            session,
+                            before,
+                            after,
+                            targetData,
+                            schemaEvidence
+                        });
                 }
 
                 return result;
