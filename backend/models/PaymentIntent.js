@@ -45,6 +45,18 @@ const paymentIntentSchema = new mongoose.Schema(
       unique: true,
     },
     paidAt: Date,
+
+    receivedAmount: {
+      type: Number,
+      min: 1,
+      validate: {
+        validator: Number.isSafeInteger,
+        message: 'Invalid received payment amount.'
+      }
+    },
+
+    receivedAt: Date,
+
     reviewReason: String,
   },
   { timestamps: true }

@@ -117,6 +117,77 @@ async function executeRehearsalMigration({
         throw new Error("PROTECTED_DATABASE");
     }
 
+    return executeMigrationTransaction({
+        client,
+        databaseName,
+        targetData
+    });
+}
+
+async function executeProductionMigration({
+    client,
+    databaseName,
+    targetData,
+    rehearsalEvidence
+} = {}) {
+    const {
+        assertProductionExecutionAllowed,
+        RELEASE_PLAN
+    } = require("./singleCinemaProductionReleasePlan");
+
+    // Must run before any database access.
+    assertProductionExecutionAllowed();
+
+    if (
+        databaseName !== RELEASE_PLAN.databaseName ||
+        databaseName !== POLICY.productionDatabase
+    ) {
+        throw new Error("INVALID_PRODUCTION_DATABASE");
+    }
+
+    if (!client || !targetData || !rehearsalEvidence) {
+        throw new Error("PRODUCTION_INPUT_REQUIRED");
+    }
+
+    const {
+        verifyTargetAgainstRehearsal
+    } = require("./singleCinemaProductionOrchestrator");
+
+    verifyTargetAgainstRehearsal({
+        evidence: rehearsalEvidence,
+        targetData
+    });
+
+    // Independent operational evidence and atomic
+    // manifest integration are mandatory before release.
+    throw new Error("PRODUCTION_OPERATIONAL_GATE_REQUIRED");
+}
+
+// Internal transaction implementation.
+// Never export this function directly.
+async function executeMigrationTransaction({
+    client,
+    databaseName,
+    targetData,
+    finalizeMigration
+}) {
+    const production =
+        databaseName === POLICY.productionDatabase;
+
+    if (production) {
+        const {
+            assertProductionExecutionAllowed
+        } = require("./singleCinemaProductionReleasePlan");
+
+        assertProductionExecutionAllowed();
+
+        if (typeof finalizeMigration !== "function") {
+            throw new Error("ATOMIC_FINALIZER_REQUIRED");
+        }
+    } else if (finalizeMigration !== undefined) {
+        throw new Error("REHEARSAL_FINALIZER_FORBIDDEN");
+    }
+
     if (!client || !targetData) {
         throw new Error("INVALID_MIGRATION_INPUT");
     }
@@ -326,6 +397,19 @@ async function executeRehearsalMigration({
                 result.targetIntegrityVerified = true;
                 result.preservedDataVerified = true;
 
+                if (production) {
+                    const {
+                        finalizeAtomicMigration
+                    } = require("./singleCinemaAtomicManifest");
+
+                    await finalizeAtomicMigration({
+                        db,
+                        session,
+                        result,
+                        finalizeMigration
+                    });
+                }
+
                 return result;
             },
             {
@@ -344,5 +428,6 @@ async function executeRehearsalMigration({
 }
 
 module.exports = {
-    executeRehearsalMigration
+    executeRehearsalMigration,
+    executeProductionMigration
 };

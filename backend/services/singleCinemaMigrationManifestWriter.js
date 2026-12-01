@@ -57,7 +57,11 @@ function buildVerifiedManifest(evidence) {
   );
 
   requireCondition(
-    evidence.migrationCommitted === true,
+    evidence.migrationCommitted === true ||
+    (
+      evidence.migrationPhase === "ATOMIC_TRANSACTION" &&
+      evidence.migrationCommitted === false
+    ),
     "MIGRATION_NOT_COMMITTED"
   );
 
@@ -173,8 +177,91 @@ function buildVerifiedManifest(evidence) {
 
 // Intentionally disabled until production execution
 // receives explicit approval and independent verification.
-async function writeProductionManifest() {
-  throw new Error("PRODUCTION_MANIFEST_WRITE_DISABLED");
+async function writeProductionManifest({
+  db,
+  session,
+  evidence
+} = {}) {
+  const {
+    RELEASE_PLAN,
+    assertProductionExecutionAllowed
+  } = require("./singleCinemaProductionReleasePlan");
+
+  assertProductionExecutionAllowed();
+
+  if (RELEASE_PLAN.productionManifestWriteEnabled !== true) {
+    throw new Error("PRODUCTION_MANIFEST_WRITE_DISABLED");
+  }
+
+  if (!db || db.databaseName !== DATABASE_NAME) {
+    throw new Error("INVALID_MANIFEST_DATABASE");
+  }
+
+  if (!session || !session.inTransaction()) {
+    throw new Error("MANIFEST_TRANSACTION_REQUIRED");
+  }
+
+  // Do not accept a caller-supplied manifest document.
+  // Build it from validated evidence instead.
+  const manifest = buildVerifiedManifest({
+    ...evidence,
+    migrationPhase: "ATOMIC_TRANSACTION",
+    migrationCommitted: false
+  });
+
+  if (
+    manifest.schemaFingerprint !==
+    RELEASE_PLAN.expectedSchemaFingerprint
+  ) {
+    throw new Error("RELEASE_SCHEMA_MISMATCH");
+  }
+
+  const collection = db.collection("migrationmanifests");
+
+  const existing = await collection.findOne(
+    { _id: manifest._id },
+    { session }
+  );
+
+  if (existing) {
+    throw new Error("MIGRATION_MANIFEST_ALREADY_EXISTS");
+  }
+
+  const result = await collection.insertOne(
+    manifest,
+    { session }
+  );
+
+  if (
+    result.acknowledged !== true ||
+    result.insertedId !== manifest._id
+  ) {
+    throw new Error("MANIFEST_INSERT_FAILED");
+  }
+
+  const stored = await collection.findOne(
+    { _id: manifest._id },
+    { session }
+  );
+
+  const { EJSON } = require("mongoose").mongo.BSON;
+
+  if (
+    !stored ||
+    EJSON.stringify(stored, { relaxed: false }) !==
+    EJSON.stringify(manifest, { relaxed: false })
+  ) {
+    throw new Error("MANIFEST_READBACK_MISMATCH");
+  }
+
+  if (!session.inTransaction()) {
+    throw new Error("MANIFEST_TRANSACTION_LOST");
+  }
+
+  return {
+    manifestId: manifest._id,
+    inserted: true
+  };
 }
 
 module.exports = {
