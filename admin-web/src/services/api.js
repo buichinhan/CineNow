@@ -934,8 +934,20 @@ export async function updatePrimaryRoom(id, data, version) {
 export async function updatePrimaryRoomStatus(
   id,
   status,
-  version
+  version,
+  maintenance = null
 ) {
+  if (
+    status === "MAINTENANCE" &&
+    (
+      typeof maintenance?.reason !== "string" ||
+      !maintenance.reason.trim() ||
+      maintenance.reason.trim().length > 500 ||
+      maintenance.confirmed !== true
+    )
+  ) {
+    throw new Error("Cần nhập lý do và xác nhận bảo trì.");
+  }
   if (
     !/^[a-f0-9]{24}$/i.test(id) ||
     !["ACTIVE", "INACTIVE", "MAINTENANCE"].includes(status) ||
@@ -961,7 +973,18 @@ export async function updatePrimaryRoomStatus(
         headers: {
           "If-Match": `"${version}"`
         },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify(
+          status === "MAINTENANCE"
+            ? {
+                status,
+                reason: maintenance.reason.trim(),
+                confirmed: true
+              }
+            : status === "ACTIVE" &&
+              maintenance?.confirmed === true
+                ? { status, confirmed: true }
+                : { status }
+        ),
         signal: controller.signal
       }
     );

@@ -91,6 +91,8 @@ function serializeRoom(room, seatStats) {
         capacity: room.capacity,
         supportedFormats: room.supportedFormats,
         status: room.status,
+        maintenanceReason: room.maintenanceReason || "",
+        maintenanceStartedAt: room.maintenanceStartedAt ?? null,
         version: room.__v ?? 0,
         mutationVersion: room.mutationVersion ?? 0,
         updatedAt: room.updatedAt ?? null,
@@ -464,6 +466,8 @@ function serializeRoomWrite(room) {
         capacity: room.capacity,
         supportedFormats: room.supportedFormats,
         status: room.status,
+        maintenanceReason: room.maintenanceReason || "",
+        maintenanceStartedAt: room.maintenanceStartedAt ?? null,
         version: room.__v ?? 0,
         mutationVersion: room.mutationVersion ?? 0,
         updatedAt: room.updatedAt
@@ -648,10 +652,7 @@ function validateRoomStatus(body) {
         !body ||
         typeof body !== "object" ||
         Array.isArray(body) ||
-        Object.keys(body).length !== 1 ||
-        !["ACTIVE", "INACTIVE", "MAINTENANCE"].includes(
-            body.status
-        )
+        !["ACTIVE", "INACTIVE", "MAINTENANCE"].includes(body.status)
     ) {
         roomError(
             400,
@@ -660,7 +661,57 @@ function validateRoomStatus(body) {
         );
     }
 
-    return body.status;
+    if (body.status === "MAINTENANCE") {
+        const allowed = ["status", "reason", "confirmed"];
+
+        if (
+            Object.keys(body).some(key => !allowed.includes(key)) ||
+            typeof body.reason !== "string" ||
+            body.reason.trim().length < 1 ||
+            body.reason.trim().length > 500 ||
+            /[\u0000-\u001F\u007F]/.test(body.reason) ||
+            body.confirmed !== true
+        ) {
+            roomError(
+                400,
+                "INVALID_MAINTENANCE_CONFIRMATION",
+                "Cần nhập lý do bảo trì từ 1 đến 500 ký tự và xác nhận."
+            );
+        }
+
+        return {
+            status: body.status,
+            reason: body.reason.trim()
+        };
+    }
+
+    if (
+        body.status === "ACTIVE" &&
+        Object.keys(body).length === 2 &&
+        Object.keys(body).every(
+            key => ["status", "confirmed"].includes(key)
+        ) &&
+        body.confirmed === true
+    ) {
+        return {
+            status: body.status,
+            reason: "",
+            confirmed: true
+        };
+    }
+
+    if (Object.keys(body).length !== 1) {
+        roomError(
+            400,
+            "INVALID_ROOM_STATUS",
+            "Dữ liệu trạng thái không hợp lệ."
+        );
+    }
+
+    return {
+        status: body.status,
+        reason: ""
+    };
 }
 
 async function validateRoomLayout(room, session) {
@@ -976,8 +1027,24 @@ router.patch(
                 );
             }
 
-            const status = validateRoomStatus(req.body);
+            const { status, reason, confirmed } = validateRoomStatus(req.body);
             const version = getExpectedRoomVersion(req);
+
+            if (
+                status === "MAINTENANCE" &&
+                (
+                    mongoose.connection.name !== "cinenow_single_cinema_test" ||
+                    process.env.CINENOW_SINGLE_CINEMA_DEV !== "true" ||
+                    process.env.NODE_ENV === "production" ||
+                    !getSingleCinemaRoomPolicy().dynamicSeats
+                )
+            ) {
+                roomError(
+                    403,
+                    "EMERGENCY_MAINTENANCE_DISABLED",
+                    "Bảo trì khẩn cấp hiện chỉ được mở trên môi trường TEST."
+                );
+            }
 
             const cinema = await getPrimaryCinema();
 
@@ -1051,11 +1118,22 @@ router.patch(
                         }
 
                         if (status === "ACTIVE") {
+                            if (
+                                room.status === "MAINTENANCE" &&
+                                confirmed !== true
+                            ) {
+                                roomError(
+                                    400,
+                                    "MAINTENANCE_COMPLETION_REQUIRED",
+                                    "Can xac nhan da khac phuc su co truoc khi kich hoat phong."
+                                );
+                            }
+
                             await validateRoomLayout(
                                 room,
                                 session
                             );
-                        } else {
+                        } else if (status === "INACTIVE") {
                             await assertNoUnresolvedShowtimes(
                                 cinema,
                                 session
@@ -1086,6 +1164,14 @@ router.patch(
                         }
 
                         room.status = status;
+
+                        if (status === "MAINTENANCE") {
+                            room.maintenanceReason = reason;
+                            room.maintenanceStartedAt = new Date();
+                        } else {
+                            room.maintenanceReason = "";
+                            room.maintenanceStartedAt = null;
+                        }
 
                         await room.validate();
 
@@ -1935,6 +2021,351 @@ router.put(
             }
 
             return sendRoomWriteError(res, error);
+        }
+    }
+);
+
+
+const MonitoringShowtime = require("../models/Showtime");
+
+const {
+    resolveRoomMonitoring
+} = require("../services/roomMonitoringService");
+
+router.get(
+    "/manage/primary/monitoring",
+    adminOnly,
+    async (req, res) => {
+        try {
+            const cinema = await getPrimaryCinema();
+            const now = Date.now();
+
+            const rooms = await Room.find({
+                cinemaId: cinema._id
+            })
+                .select("_id code name status capacity supportedFormats maintenanceReason maintenanceStartedAt")
+                .sort({ code: 1 })
+                .limit(MAX_ROOMS + 1)
+                .maxTimeMS(QUERY_TIMEOUT)
+                .lean();
+
+            if (rooms.length > MAX_ROOMS) {
+                throw new RoomRequestError(
+                    503,
+                    "ROOM_LIMIT_EXCEEDED",
+                    "So luong phong vuot gioi han."
+                );
+            }
+
+            const roomIds = rooms.map(room => room._id);
+
+            const localDate = timestamp =>
+                new Date(timestamp + 7 * 3600000)
+                    .toISOString().slice(0, 10);
+
+            const fromDate = localDate(
+                now - 2 * 86400000
+            );
+
+            const [showtimes, seats] = await Promise.all([
+                MonitoringShowtime.find({
+                    cinemaId: cinema._id,
+                    roomId: { $in: roomIds },
+                    status: "scheduled",
+                    date: { $gte: fromDate }
+                })
+                    .select(
+                        "_id roomId room cinemaName movieTitle date startTime " +
+                        "endTime durationMinutes bufferMinutes " +
+                        "status format"
+                    )
+                    .sort({ date: 1, startTime: 1 })
+                    .limit(10001)
+                    .maxTimeMS(QUERY_TIMEOUT)
+                    .lean(),
+
+                Seat.find({
+                    roomId: { $in: roomIds }
+                })
+                    .select("roomId code row column type status span")
+                    .limit(200001)
+                    .maxTimeMS(QUERY_TIMEOUT)
+                    .lean()
+            ]);
+
+            if (
+                showtimes.length > 10000 ||
+                seats.length > 200000
+            ) {
+                throw new Error("MONITORING_LIMIT_EXCEEDED");
+            }
+
+            const showtimesByRoom = new Map();
+            const seatsByRoom = new Map();
+
+            for (const item of showtimes) {
+                const key = String(item.roomId);
+
+                if (!showtimesByRoom.has(key)) {
+                    showtimesByRoom.set(key, []);
+                }
+
+                showtimesByRoom.get(key).push(item);
+            }
+
+            for (const item of seats) {
+                const key = String(item.roomId);
+
+                if (!seatsByRoom.has(key)) {
+                    seatsByRoom.set(key, []);
+                }
+
+                seatsByRoom.get(key).push(item);
+            }
+
+            function serializeShowtime(item) {
+                if (!item) return null;
+
+                return {
+                    id: String(item.showtime._id),
+                    movieTitle: item.showtime.movieTitle,
+                    format: item.showtime.format,
+                    startsAt: new Date(item.start).toISOString(),
+                    movieEndsAt: new Date(item.movieEnd).toISOString(),
+                    cleaningEndsAt: new Date(item.end).toISOString()
+                };
+            }
+
+            const {
+                readRoomOccupancy
+            } = require("../services/roomMonitoringOccupancy");
+
+            const result = [];
+
+            for (const room of rooms) {
+                const key = String(room._id);
+
+                const state = resolveRoomMonitoring(
+                    room,
+                    showtimesByRoom.get(key) || [],
+                    now
+                );
+
+                const layout = seatsByRoom.get(key) || [];
+
+                const stats = {
+                    totalSeats: layout.length,
+                    activeSeats: 0,
+                    inactiveSeats: 0,
+                    maintenanceSeats: 0,
+                    physicalCapacity: 0,
+                    activeCapacity: 0
+                };
+
+                const codes = new Set();
+
+                for (const seat of layout) {
+                    if (
+                        typeof seat.code !== "string" ||
+                        codes.has(seat.code) ||
+                        ![1, 2].includes(seat.span) ||
+                        ![
+                            "ACTIVE",
+                            "INACTIVE",
+                            "MAINTENANCE"
+                        ].includes(seat.status)
+                    ) {
+                        throw new Error("INVALID_SEAT_LAYOUT");
+                    }
+
+                    codes.add(seat.code);
+                    stats.physicalCapacity += seat.span;
+
+                    if (seat.status === "ACTIVE") {
+                        stats.activeSeats++;
+                        stats.activeCapacity += seat.span;
+                    } else if (seat.status === "INACTIVE") {
+                        stats.inactiveSeats++;
+                    } else {
+                        stats.maintenanceSeats++;
+                    }
+                }
+
+                let maintenanceImpact = null;
+
+                if (room.status === "MAINTENANCE") {
+                    const candidates =
+                        showtimesByRoom.get(key) || [];
+
+                    const affected = [];
+                    let totalAffected = 0;
+                    let uncertain = 0;
+
+                    const maxDetails = 10;
+
+                    for (const showtime of candidates) {
+                        // Resolve each schedule independently
+                        // from the maintenance status.
+                        const schedule = resolveRoomMonitoring(
+                            {
+                                ...room,
+                                status: "ACTIVE"
+                            },
+                            [showtime],
+                            now
+                        );
+
+                        const item =
+                            schedule.current || schedule.next;
+
+                        if (!item) {
+                            if (
+                                !["AVAILABLE", "CLEANING"].includes(
+                                    schedule.status
+                                )
+                            ) {
+                                uncertain++;
+                            }
+
+                            continue;
+                        }
+
+                        if (
+                            !Number.isFinite(item.movieEnd) ||
+                            !Number.isFinite(item.start)
+                        ) {
+                            uncertain++;
+                            continue;
+                        }
+
+                        if (item.movieEnd <= now) {
+                            continue;
+                        }
+
+                        totalAffected++;
+
+                        if (affected.length >= maxDetails) {
+                            continue;
+                        }
+
+                        const occupancy =
+                            await readRoomOccupancy({
+                                showtime: item.showtime,
+                                cinema,
+                                room,
+                                layout,
+                                now
+                            });
+
+                        affected.push({
+                            ...serializeShowtime(item),
+                            phase:
+                                item.start <= now
+                                    ? "SCREENING"
+                                    : "UPCOMING",
+                            bookedSeats:
+                                occupancy?.booked ?? null,
+                            heldSeats:
+                                occupancy?.held ?? null,
+                            bookedCapacity:
+                                occupancy?.bookedCapacity ?? null,
+                            inconsistentSeatCount:
+                                occupancy?.inconsistentSeatCount ?? null
+                        });
+                    }
+
+                    maintenanceImpact = {
+                        totalAffected,
+                        uncertain,
+                        displayedCount: affected.length,
+                        truncated:
+                            totalAffected > affected.length,
+                        showtimes: affected,
+                        consistency: "BEST_EFFORT",
+                        holdScope: "CURRENT_BACKEND_INSTANCE"
+                    };
+                }
+
+                result.push({
+                    maintenanceImpact,
+                    id: key,
+                maintenanceReason:
+                    room.status === "MAINTENANCE"
+                        ? room.maintenanceReason || ""
+                        : "",
+                maintenanceStartedAt:
+                    room.status === "MAINTENANCE"
+                        ? room.maintenanceStartedAt || null
+                        : null,
+                roomBookingLocked: room.status !== "ACTIVE",
+                    code: room.code,
+                    name: room.name,
+                    roomStatus: room.status,
+                    monitoringStatus: state.status,
+                    capacity: room.capacity,
+                    capacityMismatch:
+                        room.capacity !== stats.physicalCapacity,
+                    supportedFormats: room.supportedFormats,
+                    currentShowtime:
+                        serializeShowtime(state.current),
+                    nextShowtime:
+                        serializeShowtime(state.next),
+                    conflict: state.conflict,
+                    seats: stats,
+                    occupancy: await readRoomOccupancy({
+                        showtime: (
+                            state.current || state.next
+                        )?.showtime,
+                        cinema,
+                        room,
+                        layout,
+                        now
+                    })
+                });
+            }
+
+            const summary = {
+                totalRooms: result.length,
+                screening: 0,
+                upcoming: 0,
+                available: 0,
+                cleaning: 0,
+                maintenance: 0,
+                draft: 0,
+                inactive: 0,
+                conflicts: 0
+            };
+
+            const statusKeys = {
+                SCREENING: "screening",
+                UPCOMING: "upcoming",
+                AVAILABLE: "available",
+                CLEANING: "cleaning",
+                MAINTENANCE: "maintenance",
+                DRAFT: "draft",
+                INACTIVE: "inactive",
+                SCHEDULE_CONFLICT: "conflicts"
+            };
+
+            for (const room of result) {
+                summary[statusKeys[room.monitoringStatus]]++;
+            }
+
+            return res.json({
+                success: true,
+                data: {
+                    cinema: {
+                        id: String(cinema._id),
+                        name: cinema.name
+                    },
+                    observedAt: new Date(now).toISOString(),
+                    summary,
+                    rooms: result
+                }
+            });
+
+        } catch (error) {
+            return sendError(res, error);
         }
     }
 );

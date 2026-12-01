@@ -628,3 +628,53 @@ function assertHoldOwnership({
 }
 
 module.exports.assertHoldOwnership = assertHoldOwnership;
+
+
+/**
+ * Read-only seat hold snapshot for Admin monitoring.
+ * Does not expose tokens or customer information.
+ */
+function readMonitoringHeldSeats(screeningKey, now = Date.now()) {
+    if (
+        typeof screeningKey !== "string" ||
+        !screeningKey.trim() ||
+        !Number.isFinite(now)
+    ) {
+        throw new Error("INVALID_MONITORING_SCREENING");
+    }
+
+    const seats = new Set();
+
+    for (const hold of activeHolds.values()) {
+        if (hold.screeningKey !== screeningKey) {
+            continue;
+        }
+
+        if (
+            !Number.isFinite(hold.expiresAt) ||
+            !Array.isArray(hold.seats)
+        ) {
+            throw new Error("INVALID_HOLD_DATA");
+        }
+
+        if (hold.expiresAt <= now) {
+            continue;
+        }
+
+        for (const id of hold.seats) {
+            if (
+                typeof id !== "string" ||
+                !/^[A-Z0-9][A-Z0-9_-]{0,31}$/.test(id)
+            ) {
+                throw new Error("INVALID_HELD_SEAT");
+            }
+
+            seats.add(id);
+        }
+    }
+
+    return [...seats].sort();
+}
+
+module.exports.readMonitoringHeldSeats =
+    readMonitoringHeldSeats;

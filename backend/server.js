@@ -601,6 +601,7 @@ app.use('/api/movies', movieRoutes);
 
 app.use('/api/showtimes', showtimeRoutes);
 app.use('/api/cinemas', cinemaRoutes);
+app.use('/api/ticket-pricing', require('./routes/ticketPricingRoutes'));
 app.use('/api/admin', adminRoutes);
 
 // ====================== VOUCHER & LOYALTY ROUTES ======================
