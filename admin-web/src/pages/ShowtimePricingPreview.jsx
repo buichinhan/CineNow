@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Ticket, Armchair, RefreshCw } from "lucide-react";
 import "./ShowtimePricingPreview.css";
+import { API_URL } from "../services/api";
 
 const SEATS = [
   { key: "NORMAL", label: "Ghế thường" },
@@ -100,10 +101,8 @@ async function requestPreview(format, date, signal) {
     );
   }
 
-  // Preview remains restricted to the isolated
-  // development backend until payment acceptance.
   const response = await fetch(
-    "http://127.0.0.1:3001/api/showtimes/pricing-preview",
+    `${API_URL}/api/showtimes/pricing-preview`,
     {
       method: "POST",
       cache: "no-store",
@@ -149,7 +148,7 @@ async function requestPreview(format, date, signal) {
   );
 }
 
-export default function ShowtimePricingPreview({
+export function useShowtimePricingPreview({
   format,
   date,
   roomId,
@@ -163,7 +162,7 @@ export default function ShowtimePricingPreview({
     error: "",
   });
 
-  const enabled = import.meta.env.DEV;
+  const enabled = true;
 
   const ready =
     enabled &&
@@ -251,8 +250,6 @@ export default function ShowtimePricingPreview({
     };
   }, [ready, key, format, date]);
 
-  if (!enabled) return null;
-
   const current =
     ready && result.key === key
       ? result
@@ -269,6 +266,26 @@ export default function ShowtimePricingPreview({
     current?.status === "success"
       ? current.data
       : null;
+
+  return {
+    ready,
+    loading,
+    current,
+    data,
+    retry: () => setAttempt(value => value + 1),
+  };
+}
+
+export default function ShowtimePricingPreview({
+  pricing,
+}) {
+  const {
+    ready,
+    loading,
+    current,
+    data,
+    retry,
+  } = pricing;
 
   return (
     <section
@@ -310,9 +327,7 @@ export default function ShowtimePricingPreview({
             <button
               type="button"
               className="stp-retry"
-              onClick={() =>
-                setAttempt(value => value + 1)
-              }
+              onClick={retry}
             >
               <RefreshCw size={14} />
               Thử lại
@@ -353,8 +368,8 @@ export default function ShowtimePricingPreview({
       )}
 
       <p className="stp-notice">
-        Chỉ xem trước. Giá vé hiện hành và luồng
-        thanh toán chưa thay đổi.
+        Giá vé được xác định tự động từ bảng giá.
+        Backend xác nhận giá chính thức khi tạo suất chiếu.
       </p>
     </section>
   );

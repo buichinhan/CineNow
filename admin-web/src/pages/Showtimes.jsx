@@ -1,6 +1,8 @@
 
 import { useEffect, useMemo, useState } from "react";
-import ShowtimePricingPreview from "./ShowtimePricingPreview";
+import ShowtimePricingPreview, {
+  useShowtimePricingPreview
+} from "./ShowtimePricingPreview";
 import {
   CalendarDays,
   ChevronLeft,
@@ -329,6 +331,23 @@ function updateForm(field, value) {
   }));
 }
 
+const automaticPricing = useShowtimePricingPreview({
+  format: form.format,
+  date: form.date,
+  roomId: showCreateForm && !editingShowtime
+    ? form.roomId
+    : "",
+});
+
+const automaticPrice = automaticPricing.data?.prices?.NORMAL;
+
+const pricingReady =
+  automaticPricing.ready &&
+  !automaticPricing.loading &&
+  automaticPricing.current?.status === "success" &&
+  Number.isSafeInteger(automaticPrice) &&
+  automaticPrice > 0;
+
 async function handleCreateShowtime(event) {
   event.preventDefault();
 
@@ -380,11 +399,20 @@ async function handleCreateShowtime(event) {
     return;
   }
 
-  const price = Number(form.price);
+  if (!editingShowtime && !pricingReady) {
+    setFormError(
+      "Bảng giá tự động chưa sẵn sàng. Vui lòng thử lại."
+    );
+    return;
+  }
+
+  const price = editingShowtime
+    ? Number(form.price)
+    : automaticPrice;
+
   const bufferMinutes = Number(form.bufferMinutes);
 
   if (
-    !String(form.price).trim() ||
     !Number.isSafeInteger(price) ||
     price <= 0
   ) {
@@ -513,7 +541,7 @@ async function handleCreateShowtime(event) {
           Phim
           <select
             required
-            disabled={Boolean(editingShowtime)}
+            disabled={Boolean(editingShowtime) || saving}
             value={form.movieId}
             onChange={(e) =>
               updateForm("movieId", e.target.value)
@@ -593,7 +621,7 @@ async function handleCreateShowtime(event) {
           <input
             required
             type="date"
-            disabled={Boolean(editingShowtime)}
+            disabled={Boolean(editingShowtime) || saving}
             value={form.date}
             onChange={(e) =>
               updateForm("date", e.target.value)
@@ -607,6 +635,7 @@ async function handleCreateShowtime(event) {
             required
 
             type="time"
+            disabled={saving}
             value={form.startTime}
             onChange={(e) =>
               updateForm("startTime", e.target.value)
@@ -616,22 +645,26 @@ async function handleCreateShowtime(event) {
 
         {!editingShowtime && (
           <ShowtimePricingPreview
-            format={form.format}
-            date={form.date}
-            roomId={form.roomId}
+            pricing={automaticPricing}
           />
         )}
 
         <label>
-          Giá vé (VNĐ)
+          {editingShowtime
+            ? "Giá vé hiện tại (VNĐ)"
+            : "Giá ghế thường tự động (VNĐ)"}
           <input
-            required
             type="number"
             min="1"
-            value={form.price}
-            onChange={(e) =>
-              updateForm("price", e.target.value)
+            readOnly
+            value={
+              editingShowtime
+                ? form.price
+                : pricingReady
+                  ? automaticPrice
+                  : ""
             }
+            placeholder="Đang chờ bảng giá"
           />
         </label>
 
@@ -641,7 +674,7 @@ async function handleCreateShowtime(event) {
             required
             type="number"
             min="0"
-            disabled={Boolean(editingShowtime)}
+            disabled={Boolean(editingShowtime) || saving}
             value={form.bufferMinutes}
             onChange={(e) =>
               updateForm("bufferMinutes", e.target.value)
@@ -662,7 +695,13 @@ async function handleCreateShowtime(event) {
             Hủy
           </button>
 
-          <button type="submit" disabled={saving}>
+          <button
+            type="submit"
+            disabled={
+              saving ||
+              (!editingShowtime && !pricingReady)
+            }
+          >
   {saving
     ? "Đang lưu..."
     : editingShowtime

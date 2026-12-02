@@ -9,7 +9,9 @@ const {
 } = require("./ticketPricingEngine");
 
 const CONFIG_ID = "primary-ticket-pricing";
-const TEST_DB = "cinenow_single_cinema_test";
+const {
+    isRuntimePricingEnvironmentAllowed
+} = require("./ticketPricingEnvironment");
 
 function fail(code, status = 400) {
     const error = new Error(code);
@@ -29,11 +31,12 @@ function getDatabase() {
     }
 
     if (
-        connection.db.databaseName !== TEST_DB ||
-        process.env.CINENOW_SINGLE_CINEMA_DEV !== "true" ||
-        process.env.NODE_ENV === "production"
+        !isRuntimePricingEnvironmentAllowed(
+            process.env,
+            connection.db.databaseName
+        )
     ) {
-        fail("PRICING_TEST_MODE_REQUIRED", 403);
+        fail("PRICING_ENVIRONMENT_NOT_READY", 403);
     }
 
     return connection.db;

@@ -3,6 +3,10 @@
 const mongoose = require("mongoose");
 
 const {
+    isRuntimePricingEnvironmentAllowed
+} = require("./ticketPricingEnvironment");
+
+const {
     readConfiguration
 } = require("./ticketPricingStore");
 
@@ -38,12 +42,12 @@ function assertPricingEnvironment(
     }
 
     if (
-        env.NODE_ENV !== "development" ||
-        env.CINENOW_SINGLE_CINEMA_DEV !== "true" ||
-        env.SINGLE_CINEMA_SHOWTIME_WRITES !== "true" ||
-        databaseName !== "cinenow_single_cinema_test"
+        !isRuntimePricingEnvironmentAllowed(
+            env,
+            databaseName
+        )
     ) {
-        fail("PRICING_TEST_ENVIRONMENT_REQUIRED", 503);
+        fail("PRICING_ENVIRONMENT_NOT_READY", 503);
     }
 
     return true;

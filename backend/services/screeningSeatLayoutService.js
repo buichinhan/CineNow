@@ -31,16 +31,16 @@ async function loadScreeningSeatLayout(
         const mongoose = require("mongoose");
 
         if (
-            process.env.NODE_ENV !== "development" ||
-            process.env.CINENOW_SINGLE_CINEMA_DEV !== "true" ||
-            process.env.SINGLE_CINEMA_SHOWTIME_WRITES !== "true" ||
             mongoose.connection.readyState !== 1 ||
-            mongoose.connection.db?.databaseName !==
-                "cinenow_single_cinema_test"
+            !require("./ticketPricingEnvironment")
+                .isRuntimePricingEnvironmentAllowed(
+                    process.env,
+                    mongoose.connection.db?.databaseName
+                )
         ) {
             throw new RoomSeatLayoutError(
                 503,
-                "PRICING_TEST_ENVIRONMENT_REQUIRED",
+                "PRICING_ENVIRONMENT_NOT_READY",
                 "Pricing environment is not available."
             );
         }

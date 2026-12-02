@@ -19,8 +19,8 @@ const router = express.Router();
 const messages = {
     PRICING_DATABASE_UNAVAILABLE:
         "Co so du lieu chua san sang.",
-    PRICING_TEST_MODE_REQUIRED:
-        "Chuc nang chi hoat dong trong moi truong TEST.",
+    PRICING_ENVIRONMENT_NOT_READY:
+        "Moi truong cau hinh gia ve chua san sang.",
     PRICING_SCHEMA_NOT_INITIALIZED:
         "Chua khoi tao cau truc du lieu cau hinh ve.",
     PRICING_VERSION_CONFLICT:

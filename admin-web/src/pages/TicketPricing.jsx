@@ -114,13 +114,9 @@ function validatePrices(prices) {
     return "";
 }
 
-async function pricingRequest(path = "", options = {}) {
-    if (!import.meta.env.DEV) {
-        throw new Error(
-            "Cấu hình vé hiện chỉ hỗ trợ môi trường TEST."
-        );
-    }
+import { API_URL } from "../services/api";
 
+async function pricingRequest(path = "", options = {}) {
     const token = sessionStorage.getItem(
         "cinenow_admin_token"
     );
@@ -132,7 +128,7 @@ async function pricingRequest(path = "", options = {}) {
     }
 
     const response = await fetch(
-        `http://127.0.0.1:3001/api/ticket-pricing${path}`,
+        `${API_URL}/api/ticket-pricing${path}`,
         {
             ...options,
             cache: "no-store",
