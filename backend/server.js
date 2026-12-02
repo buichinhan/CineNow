@@ -754,7 +754,13 @@ app.get('/api/seats', requireDynamicSeatAuth, requireDynamicScreeningIdentity, a
       cinemaName,
       room,
       date,
-      time
+      time,
+      ...(req.dynamicScreeningIdentity ? {
+        showtimeId: req.dynamicScreeningIdentity.showtimeId,
+        cinemaId: req.dynamicScreeningIdentity.cinemaId,
+        roomId: req.dynamicScreeningIdentity.roomId,
+        movieId: req.dynamicScreeningIdentity.movieId
+      } : {})
     });
 
     res.set('Cache-Control', 'no-store');
@@ -832,7 +838,13 @@ app.post('/api/seats/hold', requireDynamicSeatAuth, requireDynamicScreeningIdent
       cinemaName,
       room,
       date,
-      time
+      time,
+      ...(req.dynamicScreeningIdentity ? {
+        showtimeId: req.dynamicScreeningIdentity.showtimeId,
+        cinemaId: req.dynamicScreeningIdentity.cinemaId,
+        roomId: req.dynamicScreeningIdentity.roomId,
+        movieId: req.dynamicScreeningIdentity.movieId
+      } : {})
     });
 
     if (dynamicSeatsEnabled()) {
@@ -1245,7 +1257,13 @@ const bookingSeatLayout = await resolveSeatLayout({
   cinemaName,
   room,
   date,
-  time
+  time,
+  ...(req.dynamicScreeningIdentity ? {
+    showtimeId: req.dynamicScreeningIdentity.showtimeId,
+    cinemaId: req.dynamicScreeningIdentity.cinemaId,
+    roomId: req.dynamicScreeningIdentity.roomId,
+    movieId: req.dynamicScreeningIdentity.movieId
+  } : {})
 });
 
 if (dynamicSeatsEnabled()) {
@@ -1560,9 +1578,10 @@ if (!Number.isSafeInteger(subtotal)) {
           }
         : {}),
       ...(dynamicSeatsEnabled() ? {
-        showtimeId: req.dynamicScreeningIdentity.showtimeId,
-        cinemaId: req.dynamicScreeningIdentity.cinemaId,
-        roomId: req.dynamicScreeningIdentity.roomId
+        showtimeId: String(req.dynamicScreeningIdentity.showtimeId),
+        cinemaId: String(req.dynamicScreeningIdentity.cinemaId),
+        roomId: String(req.dynamicScreeningIdentity.roomId),
+        movieId: String(req.dynamicScreeningIdentity.movieId)
       } : {}),
       bookingCode,
       userId: effectiveUserId || null,
@@ -1680,7 +1699,16 @@ concessions: verifiedConcessions,
             assertDynamicBookingHold(req, normalizedSeats);
 
             const latestLayout = await resolveSeatLayout(
-              { cinemaName, room, date, time },
+              {
+                cinemaName,
+                room,
+                date,
+                time,
+                showtimeId: current.showtimeId,
+                cinemaId: current.cinemaId,
+                roomId: current.roomId,
+                movieId: current.movieId
+              },
               { session }
             );
 
@@ -1880,7 +1908,16 @@ concessions: verifiedConcessions,
             assertDynamicBookingHold(req, normalizedSeats);
 
             const latestLayout = await resolveSeatLayout(
-              { cinemaName, room, date, time },
+              {
+                cinemaName,
+                room,
+                date,
+                time,
+                showtimeId: current.showtimeId,
+                cinemaId: current.cinemaId,
+                roomId: current.roomId,
+                movieId: current.movieId
+              },
               { session }
             );
 

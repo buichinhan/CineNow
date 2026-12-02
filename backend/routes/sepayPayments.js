@@ -361,7 +361,11 @@ router.post('/webhook', async (req, res) => {
           cinemaName: data.cinemaName,
           room: data.room,
           date: data.date,
-          time: data.time
+          time: data.time,
+          showtimeId: data.showtimeId,
+          cinemaId: data.cinemaId,
+          roomId: data.roomId,
+          movieId: data.movieId
         }, { session });
 
         const selection = calculateRoomSeatTotal(
