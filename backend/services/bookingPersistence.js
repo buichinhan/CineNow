@@ -20,6 +20,83 @@ async function ensureLoyaltyFields(userId, session) {
     { session, runValidators: true }
   );
 }
+
+async function consumeVoucherForBooking({
+  userId,
+  voucherId,
+  bookingCode,
+  session,
+}) {
+  const voucher = await Voucher.findById(voucherId).session(session);
+  const voucherFilter = {
+    _id: voucherId,
+    isActive: true,
+    endDate: { $gte: new Date() },
+  };
+
+  if (voucher && voucher.totalLimit > 0) {
+    voucherFilter.usedCount = { $lt: voucher.totalLimit };
+  }
+
+  const updatedVoucher = await Voucher.findOneAndUpdate(
+    voucherFilter,
+    { $inc: { usedCount: 1 } },
+    { new: true, session }
+  );
+
+  if (!updatedVoucher) {
+    const error = new Error(
+      'Voucher đã hết lượt hoặc không còn hiệu lực.'
+    );
+    error.statusCode = 409;
+    throw error;
+  }
+
+  const usageLimit = voucher?.usageLimitPerUser || 1;
+  const usedCount = await UserVoucher.countDocuments({
+    userId,
+    voucherId,
+    status: 'USED',
+  }).session(session);
+
+  if (usedCount >= usageLimit) {
+    const error = new Error(
+      `Bạn đã sử dụng tối đa (${usageLimit}) lần voucher này.`
+    );
+    error.statusCode = 409;
+    throw error;
+  }
+
+  const usedUserVoucher = await UserVoucher.findOneAndUpdate(
+    {
+      userId,
+      voucherId,
+      status: 'AVAILABLE',
+    },
+    {
+      $set: {
+        status: 'USED',
+        usedAt: new Date(),
+        orderId: bookingCode,
+      },
+    },
+    { new: true, runValidators: true, session }
+  );
+
+  if (!usedUserVoucher) {
+    await UserVoucher.create(
+      [{
+        userId,
+        voucherId,
+        status: 'USED',
+        usedAt: new Date(),
+        orderId: bookingCode,
+      }],
+      { session }
+    );
+  }
+}
+
 async function persistBookingData(bookingData, session) {
   const bookingId = bookingData._id || new mongoose.Types.ObjectId();
   const {
@@ -255,54 +332,18 @@ async function persistBookingData(bookingData, session) {
   }
 
   if (voucherId) {
-    const voucherFilter = {
-      _id: voucherId,
-      isActive: true,
-      endDate: { $gte: new Date() },
-    };
-    const voucher = await Voucher.findById(voucherId).session(session);
-    if (voucher && voucher.totalLimit > 0) {
-      voucherFilter.usedCount = { $lt: voucher.totalLimit };
-    }
-
-    const updatedVoucher = await Voucher.findOneAndUpdate(
-      voucherFilter,
-      { $inc: { usedCount: 1 } },
-      { new: true, session }
-    );
-    if (!updatedVoucher) {
-      const error = new Error(
-        'Voucher đã hết lượt hoặc không còn hiệu lực.'
-      );
-      error.statusCode = 409;
-      throw error;
-    }
-
-    const usedUserVoucher = await UserVoucher.findOneAndUpdate(
-      {
-        userId,
-        voucherId,
-        status: 'AVAILABLE',
-      },
-      {
-        $set: {
-          status: 'USED',
-          usedAt: new Date(),
-          orderId: bookingCode,
-        },
-      },
-      { new: true, runValidators: true, session }
-    );
-    if (!usedUserVoucher) {
-      const error = new Error(
-        'Voucher không thuộc tài khoản hoặc đã được sử dụng.'
-      );
-      error.statusCode = 409;
-      throw error;
-    }
+    await consumeVoucherForBooking({
+      userId,
+      voucherId,
+      bookingCode,
+      session,
+    });
   }
 
   return savedBooking;
 }
 
-module.exports = { persistBookingData };
+module.exports = {
+  persistBookingData,
+  consumeVoucherForBooking,
+};
