@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   View,
@@ -9,25 +9,140 @@ import {
   TouchableOpacity,
   Alert,
   StatusBar,
+  ActivityIndicator,
 } from 'react-native';
+import { fetchShowtimes } from '../api';
 
 export default function QuickBookingModal({ visible, movie, onClose, onSelectShowtime }) {
+  const [dates, setDates] = useState([]);
+  const [selectedDate, setSelectedDate] = useState(null);
+  const [selectedFormat, setSelectedFormat] = useState('Tất cả');
+  const [showtimes, setShowtimes] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const requestIdRef = useRef(0);
+  const movieId = movie?._id || movie?.id;
+
+  useEffect(() => {
+    const requestId = ++requestIdRef.current;
+    let active = true;
+
+    if (!visible || !movieId) {
+      setDates([]);
+      setSelectedDate(null);
+      setShowtimes([]);
+      setSelectedFormat('Tất cả');
+      setErrorMessage('');
+      setLoading(false);
+
+      return () => {
+        active = false;
+      };
+    }
+
+    setDates([]);
+    setSelectedDate(null);
+    setShowtimes([]);
+    setSelectedFormat('Tất cả');
+    setErrorMessage('');
+    setLoading(true);
+
+    fetchShowtimes(movieId)
+      .then((data) => {
+        if (!active || requestId !== requestIdRef.current) return;
+
+        const availableDates = Array.isArray(data?.dates)
+          ? data.dates
+          : [];
+        setDates(availableDates);
+        setSelectedDate(
+          data?.selectedDate ||
+          availableDates[0]?.id ||
+          null
+        );
+        setShowtimes(Array.isArray(data?.list) ? data.list : []);
+      })
+      .catch((error) => {
+        if (!active || requestId !== requestIdRef.current) return;
+        setErrorMessage(error.message || 'Không thể tải suất chiếu.');
+      })
+      .finally(() => {
+        if (active && requestId === requestIdRef.current) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [visible, movieId]);
+
   if (!movie) return null;
 
-  // Lấy danh sách ngày chiếu mẫu
-  const showtimes = movie.showtimes || [];
-  const uniqueDates = [...new Set(showtimes.map((s) => s.date))];
-  const defaultDate = uniqueDates.length > 0 ? uniqueDates[0] : 'Hôm nay';
+  const handleDatePick = async (dateId, forceReload = false) => {
+    if ((!forceReload && dateId === selectedDate) || loading) return;
 
-  const [selectedDate, setSelectedDate] = useState(defaultDate);
-  const [selectedFormat, setSelectedFormat] = useState('Tất cả');
+    const requestId = ++requestIdRef.current;
+    setSelectedDate(dateId);
+    setShowtimes([]);
+    setErrorMessage('');
+    setLoading(true);
 
-  // Lọc showtime theo ngày và định dạng
-  const filteredShowtimes = showtimes.filter((st) => {
-    const matchDate = !st.date || st.date === selectedDate;
-    const matchFormat = selectedFormat === 'Tất cả' || st.format === selectedFormat;
-    return matchDate && matchFormat;
+    try {
+      const data = await fetchShowtimes(movieId, dateId || undefined);
+      if (requestId !== requestIdRef.current) return;
+
+      setSelectedDate(data?.selectedDate || dateId);
+      setShowtimes(Array.isArray(data?.list) ? data.list : []);
+    } catch (error) {
+      if (requestId !== requestIdRef.current) return;
+      setErrorMessage(error.message || 'Không thể tải suất chiếu.');
+    } finally {
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
+    }
+  };
+
+  const filteredShowtimes = showtimes.filter((showtime) => {
+    if (selectedFormat === 'Tất cả') return true;
+
+    const format = String(showtime.format || '').toUpperCase();
+    return selectedFormat === 'IMAX'
+      ? format.includes('IMAX')
+      : new RegExp(`\\b${selectedFormat}\\b`).test(format);
   });
+
+  const showtimeGroups = filteredShowtimes.reduce((groups, showtime) => {
+    const groupKey = [
+      showtime.cinemaName,
+      showtime.room,
+      showtime.format,
+    ].join('__');
+    let group = groups.find((item) => item.key === groupKey);
+
+    if (!group) {
+      group = {
+        key: groupKey,
+        cinemaName: showtime.cinemaName,
+        format: showtime.format,
+        room: showtime.room,
+        times: [],
+      };
+      groups.push(group);
+    }
+
+    group.times.push({
+      time: showtime.startTime,
+      price: showtime.price,
+      room: showtime.room,
+      showtimeId: showtime._id || showtime.id,
+      cinemaId: showtime.cinemaId,
+      roomId: showtime.roomId,
+    });
+
+    return groups;
+  }, []);
 
   const handleTimePick = (cinema, timeItem) => {
     Alert.alert(
@@ -51,6 +166,9 @@ export default function QuickBookingModal({ visible, movie, onClose, onSelectSho
                 time: timeItem.time,
                 room: timeItem.room,
                 price: timeItem.price,
+                showtimeId: timeItem.showtimeId,
+                cinemaId: timeItem.cinemaId,
+                roomId: timeItem.roomId,
               });
             }
           },
@@ -94,20 +212,18 @@ export default function QuickBookingModal({ visible, movie, onClose, onSelectSho
             {/* 1. CHỌN NGÀY CHIẾU */}
             <Text style={styles.sectionHeader}>📅 Chọn ngày xem:</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.dateScroll}>
-              {uniqueDates.length > 0 ? (
-                uniqueDates.map((dateStr, idx) => {
-                  const isSelected = selectedDate === dateStr;
-                  const d = new Date(dateStr);
-                  const dayNames = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
-                  const label = !isNaN(d.getTime())
-                    ? `${dayNames[d.getDay()]}, ${d.getDate()}/${d.getMonth() + 1}`
-                    : dateStr;
+              {dates.length > 0 ? (
+                dates.map((date, idx) => {
+                  const isSelected = selectedDate === date.id;
+                  const [, month] = date.id.split('-').map(Number);
+                  const label = `${date.dayOfWeek}, ${date.dayNumber}/${month}`;
 
                   return (
                     <TouchableOpacity
-                      key={idx}
+                      key={date.id || idx}
                       style={[styles.dateChip, isSelected && styles.dateChipActive]}
-                      onPress={() => setSelectedDate(dateStr)}
+                      disabled={loading}
+                      onPress={() => handleDatePick(date.id)}
                       activeOpacity={0.8}
                     >
                       <Text style={[styles.dateChipText, isSelected && styles.dateChipTextActive]}>
@@ -117,9 +233,9 @@ export default function QuickBookingModal({ visible, movie, onClose, onSelectSho
                   );
                 })
               ) : (
-                <View style={styles.dateChipActive}>
-                  <Text style={styles.dateChipTextActive}>Hôm nay</Text>
-                </View>
+                <Text style={styles.emptyText}>
+                  {loading ? 'Đang tải ngày chiếu...' : 'Chưa có ngày chiếu khả dụng.'}
+                </Text>
               )}
             </ScrollView>
 
@@ -145,16 +261,33 @@ export default function QuickBookingModal({ visible, movie, onClose, onSelectSho
 
             {/* 3. DANH SÁCH RẠP & SUẤT CHIẾU */}
             <Text style={styles.sectionHeader}>📍 Rạp & Suất chiếu có sẵn:</Text>
-            {filteredShowtimes.length === 0 ? (
+            {loading ? (
+              <View style={styles.emptyShowtimeContainer}>
+                <ActivityIndicator color="#E50914" />
+                <Text style={styles.emptyText}>Đang tải suất chiếu...</Text>
+              </View>
+            ) : errorMessage ? (
+              <View style={styles.emptyShowtimeContainer}>
+                <Text style={styles.emptyText}>{errorMessage}</Text>
+                <TouchableOpacity
+                  style={styles.retryButton}
+                  onPress={() => handleDatePick(selectedDate, true)}
+                >
+                  <Text style={styles.retryButtonText}>Thử lại</Text>
+                </TouchableOpacity>
+              </View>
+            ) : showtimeGroups.length === 0 ? (
               <View style={styles.emptyShowtimeContainer}>
                 <Text style={styles.emptyIcon}>🎬</Text>
                 <Text style={styles.emptyText}>
-                  Hiện chưa có suất chiếu phù hợp cho định dạng này vào ngày đã chọn.
+                  {selectedFormat === 'Tất cả'
+                    ? 'Chưa có suất chiếu sắp tới vào ngày đã chọn.'
+                    : `Không có suất ${selectedFormat} sắp tới vào ngày đã chọn.`}
                 </Text>
               </View>
             ) : (
-              filteredShowtimes.map((cinema, idx) => (
-                <View key={idx} style={styles.cinemaCard}>
+              showtimeGroups.map((cinema) => (
+                <View key={cinema.key} style={styles.cinemaCard}>
                   <View style={styles.cinemaCardHeader}>
                     <Text style={styles.cinemaName}>{cinema.cinemaName}</Text>
                     <View style={styles.cinemaFormatBadge}>
@@ -163,8 +296,7 @@ export default function QuickBookingModal({ visible, movie, onClose, onSelectSho
                   </View>
 
                   <View style={styles.timeGrid}>
-                    {cinema.times &&
-                      cinema.times.map((item, tIdx) => (
+                    {cinema.times.map((item, tIdx) => (
                         <TouchableOpacity
                           key={tIdx}
                           style={styles.timeSlotBtn}
@@ -337,6 +469,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: 'center',
     lineHeight: 18,
+  },
+  retryButton: {
+    marginTop: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#292929',
+  },
+  retryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
   cinemaCard: {
     backgroundColor: '#181818',
