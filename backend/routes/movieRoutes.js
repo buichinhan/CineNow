@@ -14,6 +14,11 @@ const VALID_STATUSES = [
   "ENDED",
 ];
 
+const PUBLIC_STATUS_VALUES = {
+  NOW_SHOWING: ["NOW_SHOWING", "now_showing"],
+  COMING_SOON: ["COMING_SOON", "upcoming"],
+};
+
 function normalizeStatus(value) {
   const status = String(value || "").trim();
 
@@ -216,9 +221,12 @@ router.get('/', async (req, res) => {
 
     const query = {};
 
-    // 1. Lọc theo trạng thái phim (Đang chiếu / Sắp chiếu)
-    if (status && ['NOW_SHOWING', 'COMING_SOON'].includes(status)) {
-      query.status = status;
+    // Include legacy status values still recognized by the home endpoint.
+    const normalizedStatus = normalizeStatus(status);
+    if (PUBLIC_STATUS_VALUES[normalizedStatus]) {
+      query.status = {
+        $in: PUBLIC_STATUS_VALUES[normalizedStatus],
+      };
     }
 
     // 2. Tìm kiếm theo tên Việt/Anh, diễn viên và đạo diễn
