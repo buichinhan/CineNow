@@ -111,6 +111,7 @@ console.log('CineNow: Phản hồi đăng ký:', response.status, data);
         ],
       );
     } catch (error) {
+      console.warn('CineNow: Lỗi API đăng ký:', error.message);
       Alert.alert(
         'Không kết nối được máy chủ',
         'Vui lòng kiểm tra Internet hoặc thử lại sau.',

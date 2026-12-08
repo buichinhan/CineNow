@@ -115,7 +115,18 @@ async function listBookingsForOwner({ userId } = {}) {
             const seen = new Set();
             const result = [];
 
-            for (const booking of [...active, ...archived]) {
+            const entries = [
+                ...active.map((booking) => ({
+                    booking,
+                    archived: false
+                })),
+                ...archived.map((booking) => ({
+                    booking,
+                    archived: true
+                }))
+            ];
+
+            for (const { booking, archived: isArchived } of entries) {
                 const key = String(booking._id);
 
                 if (seen.has(key)) {
@@ -128,7 +139,10 @@ async function listBookingsForOwner({ userId } = {}) {
                 }
 
                 seen.add(key);
-                result.push(booking);
+                result.push({
+                    ...booking,
+                    archived: isArchived
+                });
             }
 
             function timestamp(value) {

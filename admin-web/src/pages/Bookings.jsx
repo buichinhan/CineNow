@@ -9,7 +9,6 @@ import {
   ChevronRight,
   X,
   Film,
-  MapPin,
   CalendarDays,
   Armchair,
   CreditCard,
@@ -17,6 +16,8 @@ import {
 } from "lucide-react";
 
 import {
+  approveAdminCancellation,
+  confirmAdminBookingRefund,
   getAdminBookings,
   getAdminBookingDetail,
 } from "../services/api";
@@ -43,6 +44,7 @@ const dateTime = (value) => {
 
 const bookingStatus = {
   confirmed: "Đã xác nhận",
+  cancellation_requested: "Chờ duyệt hủy",
   cancelled: "Đã hủy",
 };
 
@@ -93,6 +95,10 @@ export default function Bookings() {
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [actionNotice, setActionNotice] = useState("");
+  const [actionLoading, setActionLoading] = useState(false);
+  const [cancellationReason, setCancellationReason] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -152,6 +158,9 @@ export default function Bookings() {
   const openDetail = async (id) => {
     setDetail(null);
     setDetailError("");
+    setActionError("");
+    setActionNotice("");
+    setCancellationReason("");
     setDetailLoading(true);
 
     try {
@@ -170,6 +179,50 @@ export default function Bookings() {
     setDetail(null);
     setDetailError("");
     setDetailLoading(false);
+    setActionError("");
+    setActionNotice("");
+  };
+
+  const approveCancellation = async () => {
+    if (!detail || actionLoading) return;
+
+    setActionLoading(true);
+    setActionError("");
+    setActionNotice("");
+    try {
+      const result = await approveAdminCancellation(
+        detail._id,
+        cancellationReason.trim()
+      );
+      refresh();
+      await openDetail(detail._id);
+      setActionNotice(result.message || "Đã duyệt yêu cầu hủy vé.");
+    } catch (actionFailure) {
+      setActionError(actionFailure.message || "Không thể duyệt yêu cầu hủy.");
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const confirmRefund = async () => {
+    if (!detail || actionLoading) return;
+    if (!window.confirm("Bạn đã thực hiện hoàn tiền thực tế cho khách chưa?")) {
+      return;
+    }
+
+    setActionLoading(true);
+    setActionError("");
+    setActionNotice("");
+    try {
+      const result = await confirmAdminBookingRefund(detail._id);
+      refresh();
+      await openDetail(detail._id);
+      setActionNotice(result.message || "Đã ghi nhận hoàn tiền.");
+    } catch (actionFailure) {
+      setActionError(actionFailure.message || "Không thể ghi nhận hoàn tiền.");
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   const showModal =
@@ -234,6 +287,7 @@ export default function Bookings() {
           >
             <option value="">Tất cả trạng thái vé</option>
             <option value="confirmed">Đã xác nhận</option>
+            <option value="cancellation_requested">Chờ duyệt hủy</option>
             <option value="cancelled">Đã hủy</option>
           </select>
 
@@ -525,6 +579,18 @@ export default function Bookings() {
                     label="Hoàn tiền"
                     value={detail.refundStatus || "Chưa có"}
                   />
+                  {detail.cancellationRequestedAt && (
+                    <DetailItem
+                      label="Gửi yêu cầu hủy"
+                      value={dateTime(detail.cancellationRequestedAt)}
+                    />
+                  )}
+                  {detail.cancellationReviewNote && (
+                    <DetailItem
+                      label="Ghi chú duyệt"
+                      value={detail.cancellationReviewNote}
+                    />
+                  )}
                   <DetailItem
                     label="Ngày tạo"
                     value={dateTime(detail.createdAt)}
@@ -535,11 +601,49 @@ export default function Bookings() {
                     <strong>{money(detail.totalPrice)}</strong>
                   </div>
 
-                  <p className="bk-notice">
-                    Chức năng hủy vé tạm khóa cho đến khi
-                    hoàn thiện đồng bộ ghế và quy trình
-                    hoàn tiền.
-                  </p>
+                  {actionError && (
+                    <div className="bk-error" role="alert">{actionError}</div>
+                  )}
+                  {actionNotice && (
+                    <div className="bk-notice" role="status">{actionNotice}</div>
+                  )}
+                  {detail.status === "cancellation_requested" && (
+                    <div className="bk-cancellation-actions">
+                      <p>
+                        Admin có thể xử lý yêu cầu ngoài chính sách Nhân viên.
+                        Nhập lý do nếu duyệt ngoại lệ quá 30 phút.
+                      </p>
+                      <textarea
+                        value={cancellationReason}
+                        onChange={(event) => setCancellationReason(event.target.value)}
+                        maxLength={300}
+                        placeholder="Lý do duyệt ngoại lệ (bắt buộc nếu quá hạn)"
+                      />
+                      <button
+                        type="button"
+                        disabled={actionLoading}
+                        onClick={approveCancellation}
+                      >
+                        {actionLoading ? "Đang xử lý..." : "Admin duyệt hủy"}
+                      </button>
+                    </div>
+                  )}
+                  {detail.status === "cancelled" &&
+                    detail.paymentStatus === "paid" &&
+                    detail.refundStatus === "Chờ Admin xử lý hoàn tiền vé" && (
+                      <div className="bk-cancellation-actions">
+                        <p>
+                          Chỉ xác nhận sau khi đã hoàn tiền thực tế cho khách.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={actionLoading}
+                          onClick={confirmRefund}
+                        >
+                          {actionLoading ? "Đang xử lý..." : "Xác nhận đã hoàn tiền"}
+                        </button>
+                      </div>
+                    )}
                 </>
               ) : null}
             </div>

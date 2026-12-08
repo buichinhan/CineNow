@@ -1,0 +1,36 @@
+.ts-page { color:#e9e9ef; max-width:860px; }
+.ts-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:22px; color:#ff5b63; }
+.ts-heading h2 { margin:0 0 7px; color:#eee; font-size:24px; }
+.ts-heading p { margin:0; color:#9898a5; font-size:14px; }
+.ts-panel { padding:20px; border:1px solid #30303b; border-radius:13px; background:#1c1c24; }
+.ts-start,.ts-check-in { display:inline-flex; align-items:center; justify-content:center; gap:9px; min-height:46px; padding:11px 16px; border:0; border-radius:8px; background:#e50914; color:#fff; font-weight:700; cursor:pointer; }
+.ts-start:disabled,.ts-check-in:disabled { opacity:.55; cursor:wait; }
+.ts-camera-help { margin:12px 0 0; color:#999aa6; font-size:12px; line-height:1.6; }
+.ts-camera { position:relative; display:grid; justify-items:center; gap:12px; overflow:hidden; padding:12px; border:1px solid #383843; border-radius:10px; background:#111; }
+.ts-video { width:min(100%,560px); max-height:430px; border-radius:7px; object-fit:cover; }
+.ts-camera-frame { position:absolute; top:50%; left:50%; width:min(64vw,260px); height:min(64vw,260px); transform:translate(-50%,-55%); border:3px solid #37e08b; border-radius:18px; box-shadow:0 0 0 999px rgba(0,0,0,.2); pointer-events:none; }
+.ts-stop,.ts-clear { display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:9px 12px; border:1px solid #41424d; border-radius:7px; background:#292a33; color:#eee; cursor:pointer; }
+.ts-message { margin-top:14px; padding:12px; border-radius:8px; background:#292a33; color:#ddd; font-size:13px; }
+.ts-error { background:#4a2027; color:#ffb5b8; }
+.ts-success { background:#173b2a; color:#8ce5b1; }
+.ts-ticket { margin-top:20px; padding:18px; border:1px solid #3a3a46; border-radius:10px; background:#17171e; }
+.ts-ticket-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.ts-ticket-heading span { display:block; margin-bottom:6px; color:#999aa6; font-size:10px; letter-spacing:.8px; }
+.ts-ticket-heading strong { display:inline-block; padding:6px 9px; border-radius:20px; background:#173b2a; color:#8ce5b1; font-size:11px; }
+.ts-status-cancelled { background:#462326!important; color:#ff9da2!important; }
+.ts-status-cancellation_requested { background:#49351e!important; color:#ffd18b!important; }
+.ts-booking-code { margin-top:16px; color:#ff5b63; font-family:monospace; font-size:14px; font-weight:700; }
+.ts-ticket h3 { margin:7px 0 14px; color:#fff; font-size:20px; }
+.ts-details { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; overflow:hidden; border:1px solid #30303b; border-radius:8px; background:#30303b; }
+.ts-details div { display:grid; gap:6px; padding:12px; background:#202029; }
+.ts-details span { color:#999aa6; font-size:11px; }
+.ts-details strong { color:#eee; font-size:12px; overflow-wrap:anywhere; }
+.ts-check-in { margin-top:16px; background:#16824b; }
+.ts-already-used,.ts-blocked { margin-top:16px; padding:12px; border-radius:8px; background:#292a33; color:#ffd18b; font-size:13px; }
+.ts-blocked { background:#462326; color:#ffb5b8; }
+@media(max-width:600px) {
+  .ts-panel { padding:14px; }
+  .ts-heading { align-items:flex-start; }
+  .ts-details { grid-template-columns:1fr; }
+  .ts-start,.ts-check-in { width:100%; }
+}

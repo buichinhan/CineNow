@@ -22,6 +22,7 @@ const MUTED = '#999999';
 
 const TABS = [
   { key: 'confirmed', label: 'Vé đã đặt' },
+  { key: 'cancellation_requested', label: 'Chờ duyệt' },
   { key: 'used', label: 'Đã sử dụng' },
   { key: 'cancelled', label: 'Đã hủy' },
 ];
@@ -61,7 +62,7 @@ export default function MyTicketsScreen({
         bookingCode: booking.bookingCode || 'Chưa có mã',
         seats: Array.isArray(booking.seats) ? booking.seats : [],
         poster: booking.poster || '',
-        status: booking.status || 'confirmed',
+        status: booking.checkedInAt ? 'used' : booking.status || 'confirmed',
       }));
 
       setTickets(normalizedTickets);
@@ -116,7 +117,11 @@ export default function MyTicketsScreen({
         item.id === ticketId ||
         item._id === ticketId ||
         item.bookingCode === ticketId
-          ? { ...item, status: "cancelled" }
+          ? {
+              ...item,
+              status: "cancellation_requested",
+              refundStatus: "Yêu cầu hủy đang chờ Nhân viên duyệt",
+            }
           : item
       );
 
@@ -129,13 +134,13 @@ export default function MyTicketsScreen({
       setCancelModalVisible(false);
       setTicketToCancel(null);
       setSelectedTicket(null);
-      setActiveTab("cancelled");
+      setActiveTab("cancellation_requested");
 
       await loadTickets();
 
       Alert.alert(
-        "Hủy vé thành công",
-        "Vé đã được hủy và hệ thống đã xử lý quyền lợi hoàn trả theo quy định."
+        "Đã gửi yêu cầu hủy",
+        "Vé vẫn còn hiệu lực đến khi Nhân viên duyệt. Nếu được duyệt, Admin sẽ xử lý hoàn tiền vé riêng."
       );
     } catch (error) {
       Alert.alert(
@@ -194,12 +199,15 @@ const renderTicket = ({ item }) => (
             style={[
               styles.statusText,
               item.status === 'confirmed' && styles.confirmedText,
+              item.status === 'cancellation_requested' && styles.pendingText,
               item.status === 'used' && styles.usedText,
               item.status === 'cancelled' && styles.cancelledText,
             ]}
           >
             {item.status === 'confirmed'
               ? '● Đã xác nhận'
+              : item.status === 'cancellation_requested'
+              ? '● Đang chờ duyệt hủy'
               : item.status === 'used'
               ? '● Đã sử dụng'
               : '● Đã hủy'}
@@ -336,6 +344,8 @@ const renderTicket = ({ item }) => (
             <Text style={styles.emptyTitle}>
               {activeTab === 'confirmed'
                 ? 'Bạn chưa có vé nào'
+                  : activeTab === 'cancellation_requested'
+                  ? 'Không có yêu cầu hủy đang chờ'
                 : activeTab === 'used'
                 ? 'Chưa có vé đã sử dụng'
                 : 'Chưa có vé đã hủy'}
@@ -547,6 +557,10 @@ const styles = StyleSheet.create({
 
   confirmedText: {
     color: '#48D597',
+  },
+
+  pendingText: {
+    color: '#FFCA69',
   },
 
   usedText: {

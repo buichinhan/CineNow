@@ -1,7 +1,7 @@
 ﻿import { Platform } from 'react-native';
 
 // Backend local
-export const SERVER_IP = '192.168.1.13';
+export const SERVER_IP = '192.168.1.96';
 
 export const LOCAL_API_BASE_URL = Platform.select({
   web: 'http://localhost:3000/api',
