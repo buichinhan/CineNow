@@ -575,6 +575,23 @@ app.get('/api/health', (req, res) => {
     !isPaymentMaintenanceEnabled() &&
     (!requested || singleCinemaReady());
 
+  if (!ready && Date.now() - mongoHealthLogAt >= 30000) {
+    mongoHealthLogAt = Date.now();
+
+    console.warn('[HealthDiagnostic]', {
+      pid: process.pid,
+      instance: process.env.RENDER_INSTANCE_ID || 'local',
+      readyState: mongoose.connection.readyState,
+      database: mongoose.connection.name || null,
+      uptime: Math.floor(process.uptime()),
+      maintenance: isPaymentMaintenanceEnabled(),
+      singleCinemaReady: requested ? singleCinemaReady() : null,
+      disconnectedMs: mongoDisconnectedAt
+        ? Date.now() - mongoDisconnectedAt
+        : null
+    });
+  }
+
   res.set('Cache-Control', 'no-store');
 
   return res.status(ready ? 200 : 503).json({
@@ -2572,7 +2589,66 @@ async function refreshProductionMigrationState() {
   return verified;
 }
 
+let mongoRecoveryTimer = null;
+let mongoConnectionInFlight = false;
+let mongoRecoveryAttempts = 0;
+let mongoRecoveryEnabled = false;
+let mongoDisconnectedAt = null;
+let mongoHealthLogAt = 0;
+
+function scheduleMongoRecovery() {
+  if (
+    !mongoRecoveryEnabled ||
+    !MONGODB_URI ||
+    mongoRecoveryTimer ||
+    mongoConnectionInFlight ||
+    mongoose.connection.readyState === 1
+  ) {
+    return;
+  }
+
+  const delay = Math.min(
+    60000,
+    5000 * Math.pow(2, Math.min(mongoRecoveryAttempts, 4))
+  );
+
+  mongoRecoveryAttempts += 1;
+
+  console.warn('[MongoRecovery] retry scheduled', {
+    delay,
+    attempt: mongoRecoveryAttempts,
+    readyState: mongoose.connection.readyState,
+    pid: process.pid
+  });
+
+  mongoRecoveryTimer = setTimeout(async () => {
+    mongoRecoveryTimer = null;
+
+    if (!mongoRecoveryEnabled) return;
+
+    if (mongoose.connection.readyState === 1) {
+      mongoRecoveryAttempts = 0;
+      return;
+    }
+
+    if (mongoose.connection.readyState !== 0) {
+      scheduleMongoRecovery();
+      return;
+    }
+
+    await connectDatabase();
+  }, delay);
+
+  mongoRecoveryTimer.unref();
+}
+
 async function connectDatabase() {
+  if (
+    mongoConnectionInFlight ||
+    mongoose.connection.readyState !== 0
+  ) {
+    return;
+  }
   if (!MONGODB_URI) {
     console.error(
       'Thiếu MONGODB_URI. Hãy cấu hình biến môi trường trong file .env hoặc trên Render.'
@@ -2580,7 +2656,14 @@ async function connectDatabase() {
     return;
   }
 
+  mongoConnectionInFlight = true;
+
   try {
+    console.log('[MongoRecovery] connection attempt', {
+      pid: process.pid,
+      readyState: mongoose.connection.readyState
+    });
+
     await mongoose.connect(MONGODB_URI, {
       serverSelectionTimeoutMS: 10000,
       ...(singleCinemaRequested()
@@ -2597,6 +2680,8 @@ async function connectDatabase() {
     console.log('Đã kết nối MongoDB thành công.');
     console.log('Database:', mongoose.connection.name);
 
+    mongoRecoveryAttempts = 0;
+
     await seedDatabaseIfEmpty();
   } catch (error) {
     migrationVerificationLifecycle
@@ -2606,8 +2691,15 @@ async function connectDatabase() {
 
     console.error(
       'Không thể kết nối MongoDB:',
-      error.message
+      error.name || 'UnknownError',
+      error.code || ''
     );
+  } finally {
+    mongoConnectionInFlight = false;
+
+    if (mongoose.connection.readyState !== 1) {
+      scheduleMongoRecovery();
+    }
   }
 }
 
@@ -2618,10 +2710,30 @@ mongoose.connection.on('disconnected', () => {
   isMongoConnected = false;
   app.locals.isMongoConnected = false;
 
-  console.warn('MongoDB đã ngắt kết nối.');
+  mongoDisconnectedAt = Date.now();
+
+  console.warn('MongoDB đã ngắt kết nối.', {
+    pid: process.pid,
+    readyState: mongoose.connection.readyState
+  });
+
+  scheduleMongoRecovery();
 });
 
 mongoose.connection.on('connected', () => {
+  mongoDisconnectedAt = null;
+  mongoRecoveryAttempts = 0;
+
+  if (mongoRecoveryTimer) {
+    clearTimeout(mongoRecoveryTimer);
+    mongoRecoveryTimer = null;
+  }
+
+  console.log('[MongoRecovery] connected', {
+    pid: process.pid,
+    readyState: mongoose.connection.readyState
+  });
+
   refreshProductionMigrationState().catch(() => {
     migrationVerificationLifecycle
       .invalidateProductionMigrationVerification();
@@ -2645,6 +2757,7 @@ if (require.main === module) {
   });
 
   // Khởi động kết nối database sau khi mở HTTP server.
+  mongoRecoveryEnabled = true;
   connectDatabase();
 }
 
