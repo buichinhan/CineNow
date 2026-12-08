@@ -140,13 +140,15 @@ export default function StaffTicketScanner() {
           </button>
         ) : (
           <div className="ts-camera">
-            <video
-              ref={videoRef}
-              className="ts-video"
-              muted
-              playsInline
-            />
-            <div className="ts-camera-frame" aria-hidden="true" />
+            <div className="ts-camera-view">
+              <video
+                ref={videoRef}
+                className="ts-video"
+                muted
+                playsInline
+              />
+              <div className="ts-camera-frame" aria-hidden="true" />
+            </div>
             <button
               className="ts-stop"
               type="button"

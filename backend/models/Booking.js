@@ -125,6 +125,10 @@ const bookingSchema = new mongoose.Schema(
       enum: ['pending', 'paid', 'refunded'],
       default: 'paid',
     },
+    paidAt: {
+      type: Date,
+      default: null,
+    },
     refundStatus: {
       type: String,
       default: 'Chưa yêu cầu',

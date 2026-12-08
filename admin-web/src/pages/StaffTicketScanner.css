@@ -6,9 +6,10 @@
 .ts-start,.ts-check-in { display:inline-flex; align-items:center; justify-content:center; gap:9px; min-height:46px; padding:11px 16px; border:0; border-radius:8px; background:#e50914; color:#fff; font-weight:700; cursor:pointer; }
 .ts-start:disabled,.ts-check-in:disabled { opacity:.55; cursor:wait; }
 .ts-camera-help { margin:12px 0 0; color:#999aa6; font-size:12px; line-height:1.6; }
-.ts-camera { position:relative; display:grid; justify-items:center; gap:12px; overflow:hidden; padding:12px; border:1px solid #383843; border-radius:10px; background:#111; }
-.ts-video { width:min(100%,560px); max-height:430px; border-radius:7px; object-fit:cover; }
-.ts-camera-frame { position:absolute; top:50%; left:50%; width:min(64vw,260px); height:min(64vw,260px); transform:translate(-50%,-55%); border:3px solid #37e08b; border-radius:18px; box-shadow:0 0 0 999px rgba(0,0,0,.2); pointer-events:none; }
+.ts-camera { display:grid; justify-items:center; gap:12px; overflow:hidden; padding:12px; border:1px solid #383843; border-radius:10px; background:#111; }
+.ts-camera-view { position:relative; width:min(100%,560px); height:min(65vh,430px); min-height:220px; overflow:hidden; border-radius:7px; background:#111; }
+.ts-video { display:block; width:100%; height:100%; object-fit:cover; }
+.ts-camera-frame { position:absolute; top:50%; left:50%; width:min(64%,260px); aspect-ratio:1; transform:translate(-50%,-50%); border:3px solid #37e08b; border-radius:18px; box-shadow:0 0 0 999px rgba(0,0,0,.2); pointer-events:none; }
 .ts-stop,.ts-clear { display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:9px 12px; border:1px solid #41424d; border-radius:7px; background:#292a33; color:#eee; cursor:pointer; }
 .ts-message { margin-top:14px; padding:12px; border-radius:8px; background:#292a33; color:#ddd; font-size:13px; }
 .ts-error { background:#4a2027; color:#ffb5b8; }

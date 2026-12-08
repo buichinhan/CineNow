@@ -17,6 +17,8 @@ import {
   ShoppingBag,
   QrCode,
   LogOut,
+  Moon,
+  Sun,
 } from "lucide-react";
 
 import "./App.css";
@@ -105,11 +107,23 @@ const menuItems = [
 // ==================== APP ====================
 
 function App() {
+  const [theme, setTheme] = useState(() =>
+    localStorage.getItem("cinenow-admin-theme") === "light" ? "light" : "dark"
+  );
   const [activePage, setActivePage] = useState("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [webUser, setWebUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("cinenow-admin-theme", theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((currentTheme) => currentTheme === "dark" ? "light" : "dark");
+  };
 
   // ==================== RESTORE SESSION ====================
 
@@ -223,7 +237,13 @@ function App() {
   // ==================== NOT LOGGED IN ====================
 
   if (!webUser) {
-    return <Login onLogin={handleLogin} />;
+    return (
+      <Login
+        onLogin={handleLogin}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
+    );
   }
 
   // ==================== WEB USER PROFILE ====================
@@ -391,6 +411,18 @@ function App() {
           {/* TOP BAR ACTIONS */}
 
           <div className="topbar-actions">
+            <button
+              className="theme-toggle"
+              type="button"
+              onClick={toggleTheme}
+              aria-label={`Chuyển sang giao diện ${theme === "dark" ? "sáng" : "tối"}`}
+              title={`Chuyển sang giao diện ${theme === "dark" ? "sáng" : "tối"}`}
+              aria-pressed={theme === "light"}
+            >
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+              <span>{theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}</span>
+            </button>
+
             <div className="search-box">
               <Search size={17} />
               <span>Tìm kiếm...</span>

@@ -65,6 +65,7 @@ function reset() {
       }
     },
     bookings: 0,
+    persistedBookingData: null,
     releases: 0,
     failPersistence: false,
     failReservation: false,
@@ -156,8 +157,9 @@ reservationService.assertPaymentReservation = async () => {
   return true;
 };
 
-bookingService.persistBookingData = async () => {
+bookingService.persistBookingData = async bookingData => {
   state.bookings++;
+  state.persistedBookingData = bookingData;
 
   if (state.failPersistence) {
     throw new Error("SIMULATED_TRANSACTION_FAILURE");
@@ -289,6 +291,7 @@ async function run() {
     assert.equal(result.statusCode, 200);
     assert.equal(state.bookings, 1);
     assert.equal(state.intent.status, "paid");
+    assert.ok(state.persistedBookingData.paidAt instanceof Date);
     assert.equal(
       state.receipts.get("SEPAY:100001").status,
       "APPLIED"
