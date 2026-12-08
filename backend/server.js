@@ -1,4 +1,19 @@
-require('dotenv').config();
+const concessionV250Dev =
+  process.env.CINENOW_CONCESSION_V250_DEV === 'true';
+
+const concessionDevSafety = concessionV250Dev
+  ? require('./services/concessionDevSafety')
+  : null;
+
+if (concessionV250Dev) {
+  concessionDevSafety.validateTestEnvironment(process.env);
+} else {
+  require('dotenv').config();
+
+  if (process.env.CINENOW_CONCESSION_V250_DEV === 'true') {
+    throw new Error('CONCESSION_TEST_REQUIRES_ISOLATED_LAUNCHER');
+  }
+}
 
 const express = require('express');
 const cors = require('cors');
@@ -198,6 +213,7 @@ const {
 } = require('./services/ticketQrToken');
 const SeatReservation = require('./models/SeatReservation');
 const PaymentIntent = require('./models/PaymentIntent');
+const ZeroPaymentLedger = concessionV250Dev ? require('./models/ZeroPaymentLedger') : null;
 const User = require('./models/User');
 
 const Voucher = require('./models/Voucher');
@@ -435,6 +451,171 @@ const MONGODB_URI = process.env.MONGODB_URI;
 
 app.use(cors());
 
+/* CONCESSION_V250_ADMIN_MOUNT */
+if (concessionV250Dev) {
+  let concessionAdminRouter = null;
+  let concessionPublicRouter = null;
+
+  app.use('/api/concessions', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+
+    if (
+      mongoose.connection.readyState !== 1 ||
+      mongoose.connection.name !== concessionDevSafety.TEST_DATABASE ||
+      !concessionPublicRouter
+    ) {
+      return res.status(503).json({
+        success: false,
+        code: 'CONCESSION_TEST_NOT_READY'
+      });
+    }
+
+    return concessionPublicRouter(req, res, next);
+  });
+
+  app.use(
+    '/api/admin/concessions',
+    (req, res, next) => {
+      res.set('Cache-Control', 'no-store');
+
+      if (
+        mongoose.connection.readyState !== 1 ||
+        mongoose.connection.name !==
+          concessionDevSafety.TEST_DATABASE ||
+        !concessionAdminRouter
+      ) {
+        return res.status(503).json({
+          success: false,
+          code: 'CONCESSION_TEST_NOT_READY'
+        });
+      }
+
+      return concessionAdminRouter(req, res, next);
+    }
+  );
+
+  app.locals.initializeConcessionAdmin = async () => {
+    concessionDevSafety.validateTestEnvironment(process.env);
+
+    await concessionDevSafety.verifyTestConnection(
+      mongoose.connection.db
+    );
+
+    const { createManagementService } =
+      require('./services/concessionManagementService');
+
+    const { createAdminConcessionRouter } =
+      require('./routes/adminConcessions');
+
+    const service = await createManagementService(
+      mongoose.connection
+    );
+
+    concessionAdminRouter =
+      createAdminConcessionRouter(service, mongoose.connection);
+
+    const { createSalesService } =
+      require('./services/concessionSalesService');
+
+    const { createPublicConcessionRouter } =
+      require('./routes/publicConcessions');
+
+    const salesService = await createSalesService(
+      mongoose.connection
+    );
+
+    concessionPublicRouter =
+      createPublicConcessionRouter(salesService);
+
+    const { createInventoryTransactionService } =
+      require('./services/concessionInventoryTransaction');
+
+    app.locals.concessionBookingSales = salesService;
+
+    app.locals.concessionBookingInventory =
+      await createInventoryTransactionService(
+        mongoose.connection
+      );
+
+    console.log('CONCESSION_PUBLIC_ROUTER: READY');
+    console.log('CONCESSION_ADMIN_ROUTER: READY');
+  };
+}
+/* END_CONCESSION_V250_ADMIN_MOUNT */
+
+/* CONCESSION_PRODUCTION_ADMIN_GATEWAY */
+if (
+    !concessionV250Dev &&
+    process.env.CINENOW_CONCESSION_ADMIN_PRODUCTION === "true"
+) {
+    let routerPromise = null;
+
+    app.use("/api/admin/concessions", async (req, res, next) => {
+        res.set("Cache-Control", "no-store");
+
+        if (
+            process.env.NODE_ENV !== "production" ||
+            process.env.CINENOW_SINGLE_CINEMA_PRODUCTION !== "true" ||
+            process.env.CINENOW_SINGLE_CINEMA_DEV === "true" ||
+            process.env.CINENOW_PRODUCTION_WRITE_GATE !== "true" ||
+            mongoose.connection.readyState !== 1 ||
+            mongoose.connection.name !== "cinenow" ||
+            isPaymentMaintenanceEnabled() ||
+            !singleCinemaReady()
+        ) {
+            return res.status(503).json({
+                success: false,
+                code: "CONCESSION_ADMIN_NOT_READY"
+            });
+        }
+
+        if (
+            /^\/(?:restock|reports)(?:\/|$)/i.test(req.path)
+        ) {
+            return res.status(503).json({
+                success: false,
+                code: "CONCESSION_INTEGRATION_NOT_ENABLED"
+            });
+        }
+
+        try {
+            if (!routerPromise) {
+                routerPromise = (async () => {
+                    const { createManagementService } =
+                        require("./services/concessionManagementService");
+
+                    const { createAdminConcessionRouter } =
+                        require("./routes/adminConcessions");
+
+                    const service = await createManagementService(
+                        mongoose.connection,
+                        { productionAdmin: true }
+                    );
+
+                    return createAdminConcessionRouter(
+                        service,
+                        mongoose.connection
+                    );
+                })().catch(error => {
+                    routerPromise = null;
+                    throw error;
+                });
+            }
+
+            const router = await routerPromise;
+            return router(req, res, next);
+        } catch {
+            return res.status(503).json({
+                success: false,
+                code: "CONCESSION_ADMIN_UNAVAILABLE"
+            });
+        }
+    });
+}
+/* END_CONCESSION_PRODUCTION_ADMIN_GATEWAY */
+
+
+
 const {
   isPaymentMaintenanceEnabled
 } = require('./services/paymentMaintenanceGuard');
@@ -574,6 +755,23 @@ app.get('/api/health', (req, res) => {
   const ready = connected &&
     !isPaymentMaintenanceEnabled() &&
     (!requested || singleCinemaReady());
+
+  if (!ready && Date.now() - mongoHealthLogAt >= 30000) {
+    mongoHealthLogAt = Date.now();
+
+    console.warn('[HealthDiagnostic]', {
+      pid: process.pid,
+      instance: process.env.RENDER_INSTANCE_ID || 'local',
+      readyState: mongoose.connection.readyState,
+      database: mongoose.connection.name || null,
+      uptime: Math.floor(process.uptime()),
+      maintenance: isPaymentMaintenanceEnabled(),
+      singleCinemaReady: requested ? singleCinemaReady() : null,
+      disconnectedMs: mongoDisconnectedAt
+        ? Date.now() - mongoDisconnectedAt
+        : null
+    });
+  }
 
   res.set('Cache-Control', 'no-store');
 
@@ -1122,7 +1320,77 @@ return res.json({
   }
 });
 
-app.post('/api/bookings', requireDynamicSeatAuth, requireDynamicScreeningIdentity, singleCinemaOperatingGuard, roomOperatingGuard, async (req, res) => {
+async function concessionBookingReplayGuard(req, res, next) {
+  if (!concessionV250Dev) return next();
+
+  try {
+    if (
+      mongoose.connection.readyState !== 1 ||
+      mongoose.connection.name !== concessionDevSafety.TEST_DATABASE
+    ) {
+      return res.status(503).json({
+        success: false,
+        code: 'CONCESSION_TEST_NOT_READY'
+      });
+    }
+
+    const authorization = req.headers.authorization || '';
+
+    if (!authorization.startsWith('Bearer ')) {
+      return res.status(401).json({ success: false });
+    }
+
+    let decoded;
+
+    try {
+      decoded = jwt.verify(
+        authorization.slice(7).trim(),
+        process.env.JWT_SECRET,
+        { algorithms: ['HS256'] }
+      );
+    } catch {
+      return res.status(401).json({ success: false });
+    }
+
+    if (!decoded?.userId) {
+      return res.status(401).json({ success: false });
+    }
+
+    if (!(await checkBookingAccount(decoded, res))) return;
+
+    const replay = require('./services/concessionBookingReplay');
+
+    const identity = replay.createBookingIdentity(
+      String(decoded.userId),
+      req.body
+    );
+
+    req.concessionPaymentIdentity = identity;
+
+    const intent = await replay.findReplay(PaymentIntent, identity, null, ZeroPaymentLedger);
+
+    if (intent) {
+      res.set('Cache-Control', 'no-store');
+
+      return res.status(200).json(
+        replay.buildReplayResponse(intent, buildSePayQrUrl)
+      );
+    }
+
+    return next();
+  } catch (error) {
+    const status = error.status ?? error.statusCode;
+
+    return res.status(
+      [400, 401, 403, 409, 503].includes(status)
+        ? status : 503
+    ).json({
+      success: false,
+      code: error.code || 'PAYMENT_REPLAY_UNAVAILABLE'
+    });
+  }
+}
+app.post('/api/bookings', requireDynamicSeatAuth, concessionBookingReplayGuard, requireDynamicScreeningIdentity, singleCinemaOperatingGuard, roomOperatingGuard, async (req, res) => {
   try {
     // Không cho phép tạo vé khi MongoDB chưa sẵn sàng.
     if (mongoose.connection.readyState !== 1) {
@@ -1353,7 +1621,43 @@ if (!Array.isArray(concessions)) {
 let finalConcessionsTotal = 0;
 const verifiedConcessions = [];
 
-for (const item of concessions) {
+let concessionQuote = null;
+
+if (concessionV250Dev) {
+  try {
+    if (
+      !app.locals.concessionBookingSales ||
+      !app.locals.concessionBookingInventory
+    ) {
+      return res.status(503).json({
+        success: false,
+        code: 'CONCESSION_BOOKING_NOT_READY'
+      });
+    }
+
+    concessionQuote =
+      await app.locals.concessionBookingSales.quote(
+        concessions
+      );
+
+    finalConcessionsTotal =
+      concessionQuote.concessionsTotal;
+
+    verifiedConcessions.push(
+      ...concessionQuote.concessions
+    );
+
+  } catch (error) {
+    const status = [400, 409, 503].includes(error.status)
+      ? error.status
+      : 503;
+
+    return res.status(status).json({
+      success: false,
+      code: error.code || 'CONCESSION_QUOTE_FAILED'
+    });
+  }
+} else for (const item of concessions) {
   const product = concessionMap.get(String(item.id));
   const quantity = Number(item.quantity);
 
@@ -1636,6 +1940,49 @@ concessions: verifiedConcessions,
       createdAt: new Date().toISOString(),
     };
 
+    if (concessionV250Dev) {
+      const {
+        quoteWithVoucher
+      } = require('./services/concessionVoucherQuote');
+
+      try {
+        const updatedQuote = await quoteWithVoucher(
+          app.locals.concessionBookingSales,
+          concessions,
+          voucher
+        );
+
+        if (
+          updatedQuote.concessionsTotal !== finalConcessionsTotal ||
+          JSON.stringify(updatedQuote.concessions) !==
+            JSON.stringify(verifiedConcessions)
+        ) {
+          return res.status(409).json({
+            success: false,
+            code: 'CONCESSION_QUOTE_CHANGED'
+          });
+        }
+
+        concessionQuote = updatedQuote;
+
+        newBookingData.concessionStockItems =
+          updatedQuote.stockItems;
+
+        newBookingData.voucherGift =
+          updatedQuote.voucherGift;
+
+      } catch (error) {
+        const status = error.status ?? error.statusCode;
+
+        return res.status(
+          [400, 409, 503].includes(status) ? status : 503
+        ).json({
+          success: false,
+          code: error.code || 'CONCESSION_VOUCHER_QUOTE_FAILED'
+        });
+      }
+    }
+
     if (paymentPolicy.mode === 'SEPAY_PENDING') {
       const reference =
         `CN${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
@@ -1672,7 +2019,31 @@ concessions: verifiedConcessions,
       const session = await mongoose.startSession();
 
       try {
+        let replayedIntent = null;
+
         await session.withTransaction(async () => {
+          replayedIntent = null;
+
+          if (concessionV250Dev) {
+            const replay = require('./services/concessionBookingReplay');
+            const identity = req.concessionPaymentIdentity;
+
+            if (!identity || identity.userId !== String(effectiveUserId).toLowerCase()) {
+              throw new Error('PAYMENT_IDENTITY_REQUIRED');
+            }
+
+            replayedIntent = await replay.findReplay(PaymentIntent, identity, session, ZeroPaymentLedger);
+
+            if (replayedIntent) return;
+
+            await require('./services/concessionPaymentClaim')
+              .claimPaymentIdentity(
+                mongoose.connection,
+                identity,
+                'SEPAY',
+                session
+              );
+          }
           await enforceSingleCinemaTransaction(session);
           await enforceRoomTransaction(session, {
             cinemaName,
@@ -1817,8 +2188,95 @@ concessions: verifiedConcessions,
             { session, ordered: true }
           );
 
+          if (concessionV250Dev) {
+            const {
+              quoteWithVoucher,
+              assertQuoteUnchanged
+            } = require('./services/concessionVoucherQuote');
+
+            let currentVoucher = null;
+
+            if (voucher) {
+              currentVoucher = await Voucher.findById(
+                voucher._id
+              ).session(session);
+
+              if (
+                !currentVoucher ||
+                currentVoucher.isActive !== true ||
+                currentVoucher.discountType !== voucher.discountType ||
+                currentVoucher.freeItemName !== voucher.freeItemName ||
+                !(currentVoucher.endDate instanceof Date) ||
+                currentVoucher.endDate.getTime() < Date.now() ||
+                (
+                  currentVoucher.startDate &&
+                  currentVoucher.startDate.getTime() > Date.now()
+                ) ||
+                (
+                  currentVoucher.totalLimit > 0 &&
+                  currentVoucher.usedCount >= currentVoucher.totalLimit
+                )
+              ) {
+                const error = new Error('VOUCHER_CHANGED');
+                error.code = 'VOUCHER_CHANGED';
+                error.status = 409;
+                error.statusCode = 409;
+                throw error;
+              }
+            }
+
+            const currentQuote = await quoteWithVoucher(
+              app.locals.concessionBookingSales,
+              concessions,
+              currentVoucher,
+              session
+            );
+
+            assertQuoteUnchanged(
+              concessionQuote,
+              currentQuote
+            );
+
+            if (
+              !concessionQuote ||
+              currentQuote.concessionsTotal !==
+                concessionQuote.concessionsTotal ||
+              JSON.stringify(currentQuote.concessions) !==
+                JSON.stringify(concessionQuote.concessions) ||
+              JSON.stringify(currentQuote.stockItems) !==
+                JSON.stringify(concessionQuote.stockItems)
+            ) {
+              const error = new Error(
+                'Concession catalog changed. Please retry.'
+              );
+
+              error.code = 'CONCESSION_QUOTE_CHANGED';
+              error.status = 409;
+              error.statusCode = 409;
+
+              throw error;
+            }
+
+            if (currentQuote.stockItems.length > 0) {
+              await app.locals.concessionBookingInventory
+                .reserve({
+                  bookingId: String(bookingId),
+                  paymentIntentId: String(paymentIntentId),
+                  userId: String(effectiveUserId),
+                  items: currentQuote.stockItems,
+                  expiresAt
+                }, session);
+            }
+          }
+
           await PaymentIntent.create(
             [{
+              ...(concessionV250Dev ? {
+                idempotencyKey:
+                  req.concessionPaymentIdentity.idempotencyKey,
+                requestFingerprint:
+                  req.concessionPaymentIdentity.requestFingerprint
+              } : {}),
               _id: paymentIntentId,
               userId: effectiveUserId,
               reference,
@@ -1834,6 +2292,16 @@ concessions: verifiedConcessions,
           writeConcern: { w: 'majority' },
         });
 
+        if (concessionV250Dev && replayedIntent) {
+          const replay = require('./services/concessionBookingReplay');
+
+          return res.status(200).json(
+            replay.buildReplayResponse(
+              replayedIntent, buildSePayQrUrl
+            )
+          );
+        }
+
         return res.status(201).json({
           success: true,
           message: 'Đã tạo QR. Vé sẽ được xác nhận sau khi SePay báo nhận tiền.',
@@ -1847,7 +2315,44 @@ concessions: verifiedConcessions,
           },
         });
       } catch (error) {
+        if (concessionV250Dev && req.concessionPaymentIdentity) {
+          try {
+            const replay = require('./services/concessionBookingReplay');
+
+            const existing = await replay.findReplay(PaymentIntent, req.concessionPaymentIdentity, null, ZeroPaymentLedger);
+
+            if (existing) {
+              return res.status(200).json(
+                replay.buildReplayResponse(existing, buildSePayQrUrl)
+              );
+            }
+          } catch (replayError) {
+            const status = replayError.status ?? replayError.statusCode;
+
+            return res.status(
+              [400, 409].includes(status) ? status : 503
+            ).json({
+              success: false,
+              code: replayError.code || 'PAYMENT_REPLAY_UNAVAILABLE'
+            });
+          }
+        }
+
         console.error('Failed to create SePay payment intent:', error.message);
+
+        if (
+          concessionV250Dev &&
+          [400, 404, 409, 503].includes(
+            error.status ?? error.statusCode
+          )
+        ) {
+          return res.status(
+            error.status ?? error.statusCode
+          ).json({
+            success: false,
+            code: error.code || 'CONCESSION_TRANSACTION_FAILED'
+          });
+        }
 
         if (error instanceof CinemaOperatingError) {
           return res.status(error.statusCode).json({
@@ -1879,9 +2384,53 @@ concessions: verifiedConcessions,
     if (mongoose.connection.readyState === 1) {
       const session = await mongoose.startSession();
       let savedBooking;
+      let replayedZeroPayment = null;
+      const zeroBookingId = new mongoose.Types.ObjectId();
+      const zeroIntentId = new mongoose.Types.ObjectId();
 
       try {
         await session.withTransaction(async () => {
+          savedBooking = undefined;
+          replayedZeroPayment = null;
+
+          if (concessionV250Dev) {
+            const replay = require('./services/concessionBookingReplay');
+            const identity = req.concessionPaymentIdentity;
+
+            if (
+              !identity ||
+              identity.userId !== String(effectiveUserId).toLowerCase()
+            ) {
+              throw Object.assign(
+                new Error('PAYMENT_IDENTITY_REQUIRED'),
+                {
+                  code: 'PAYMENT_IDENTITY_REQUIRED',
+                  statusCode: 409
+                }
+              );
+            }
+
+            const existing = await replay.findReplay(
+              PaymentIntent,
+              identity,
+              session,
+              ZeroPaymentLedger
+            );
+
+            if (existing) {
+              replayedZeroPayment = existing;
+              return;
+            }
+
+            await require('./services/concessionPaymentClaim')
+              .claimPaymentIdentity(
+                mongoose.connection,
+                identity,
+                'ZERO_AMOUNT',
+                session
+              );
+          }
+
           await enforceSingleCinemaTransaction(session);
           await enforceRoomTransaction(session, {
             cinemaName,
@@ -1960,14 +2509,57 @@ concessions: verifiedConcessions,
             }
           }
 
-          savedBooking = await persistBookingData(
-            newBookingData,
-            session
-          );
+          if (concessionV250Dev) {
+
+
+            const {quoteWithVoucher, assertQuoteUnchanged} = require('./services/concessionVoucherQuote');
+            const currentVoucher = voucher ? await Voucher.findById(voucher._id).session(session) : null;
+            if (voucher && (!currentVoucher || !currentVoucher.isActive ||
+                ['discountType','freeItemName','discountValue','minOrderValue','totalLimit','usageLimitPerUser','startDate','endDate'].some(k => String(currentVoucher[k]) !== String(voucher[k])) ||
+                currentVoucher.endDate.getTime() < Date.now())) {
+              throw Object.assign(new Error('VOUCHER_CHANGED'), {statusCode: 409});
+            }
+            const quote = await quoteWithVoucher(app.locals.concessionBookingSales, concessions, currentVoucher, session);
+            assertQuoteUnchanged(concessionQuote, quote);
+            const expiresAt = new Date(Date.now() + 600000);
+            const ids = {bookingId: String(zeroBookingId), paymentIntentId: String(zeroIntentId), userId: String(effectiveUserId)};
+            if (quote.stockItems.length) {
+              await app.locals.concessionBookingInventory.reserve({...ids, items: quote.stockItems, expiresAt}, session);
+              await app.locals.concessionBookingInventory.commit(ids, session);
+            }
+            savedBooking = await persistBookingData({...newBookingData, _id: zeroBookingId}, session);
+            await ZeroPaymentLedger.create([{
+              _id: zeroIntentId, bookingId: zeroBookingId, userId: effectiveUserId,
+              reference: 'ZERO-' + String(zeroIntentId), amount: 0,
+              status: 'paid', paidAt: new Date(),
+              bookingData: {
+                ...savedBooking.toObject(),
+                concessionStockItems: quote.stockItems,
+                voucherGift: quote.voucherGift
+              },
+              idempotencyKey: req.concessionPaymentIdentity.idempotencyKey,
+              requestFingerprint: req.concessionPaymentIdentity.requestFingerprint
+            }], {session});
+          } else {
+            savedBooking = await persistBookingData(newBookingData, session);
+          }
         }, {
           readConcern: { level: 'snapshot' },
           writeConcern: { w: 'majority' },
         });
+
+        if (concessionV250Dev && replayedZeroPayment) {
+          const replay = require('./services/concessionBookingReplay');
+
+          res.set('Cache-Control', 'no-store');
+
+          return res.status(200).json(
+            replay.buildReplayResponse(
+              replayedZeroPayment,
+              buildSePayQrUrl
+            )
+          );
+        }
 
         return res.status(201).json({
           success: true,
@@ -1975,6 +2567,66 @@ concessions: verifiedConcessions,
           data: savedBooking,
         });
       } catch (error) {
+        if (
+          concessionV250Dev &&
+          req.concessionPaymentIdentity &&
+          req.concessionPaymentIdentity.userId ===
+            String(effectiveUserId).toLowerCase()
+        ) {
+          try {
+            const replay = require('./services/concessionBookingReplay');
+
+            const existing = await replay.findReplay(
+              PaymentIntent,
+              req.concessionPaymentIdentity,
+              null,
+              ZeroPaymentLedger
+            );
+
+            if (existing) {
+              res.set('Cache-Control', 'no-store');
+
+              return res.status(200).json(
+                replay.buildReplayResponse(
+                  existing,
+                  buildSePayQrUrl
+                )
+              );
+            }
+          } catch (replayError) {
+            const status =
+              replayError.status ?? replayError.statusCode;
+
+            res.set('Cache-Control', 'no-store');
+
+            return res.status(
+              [400, 401, 403, 409, 503].includes(status)
+                ? status
+                : 503
+            ).json({
+              success: false,
+              code:
+                typeof replayError.code === 'string'
+                  ? replayError.code
+                  : 'PAYMENT_REPLAY_UNAVAILABLE'
+            });
+          }
+
+          const status = error.status ?? error.statusCode;
+
+          if (
+            [400, 401, 403, 409, 503].includes(status) &&
+            typeof error.code === 'string'
+          ) {
+            res.set('Cache-Control', 'no-store');
+
+            return res.status(status).json({
+              success: false,
+              code: error.code
+            });
+          }
+        }
+
         console.error('Booking transaction failed:', error);
 
         if (error instanceof CinemaOperatingError) {
@@ -2572,7 +3224,69 @@ async function refreshProductionMigrationState() {
   return verified;
 }
 
+let mongoRecoveryTimer = null;
+let mongoConnectionInFlight = false;
+let mongoRecoveryAttempts = 0;
+let mongoRecoveryEnabled = false;
+let mongoDisconnectedAt = null;
+let mongoHealthLogAt = 0;
+
+function scheduleMongoRecovery() {
+  if (concessionV250Dev) {
+    return;
+  }
+  if (
+    !mongoRecoveryEnabled ||
+    !MONGODB_URI ||
+    mongoRecoveryTimer ||
+    mongoConnectionInFlight ||
+    mongoose.connection.readyState === 1
+  ) {
+    return;
+  }
+
+  const delay = Math.min(
+    60000,
+    5000 * Math.pow(2, Math.min(mongoRecoveryAttempts, 4))
+  );
+
+  mongoRecoveryAttempts += 1;
+
+  console.warn('[MongoRecovery] retry scheduled', {
+    delay,
+    attempt: mongoRecoveryAttempts,
+    readyState: mongoose.connection.readyState,
+    pid: process.pid
+  });
+
+  mongoRecoveryTimer = setTimeout(async () => {
+    mongoRecoveryTimer = null;
+
+    if (!mongoRecoveryEnabled) return;
+
+    if (mongoose.connection.readyState === 1) {
+      mongoRecoveryAttempts = 0;
+      return;
+    }
+
+    if (mongoose.connection.readyState !== 0) {
+      scheduleMongoRecovery();
+      return;
+    }
+
+    await connectDatabase();
+  }, delay);
+
+  mongoRecoveryTimer.unref();
+}
+
 async function connectDatabase() {
+  if (
+    mongoConnectionInFlight ||
+    mongoose.connection.readyState !== 0
+  ) {
+    return;
+  }
   if (!MONGODB_URI) {
     console.error(
       'Thiếu MONGODB_URI. Hãy cấu hình biến môi trường trong file .env hoặc trên Render.'
@@ -2580,7 +3294,14 @@ async function connectDatabase() {
     return;
   }
 
+  mongoConnectionInFlight = true;
+
   try {
+    console.log('[MongoRecovery] connection attempt', {
+      pid: process.pid,
+      readyState: mongoose.connection.readyState
+    });
+
     await mongoose.connect(MONGODB_URI, {
       serverSelectionTimeoutMS: 10000,
       ...(singleCinemaRequested()
@@ -2591,23 +3312,44 @@ async function connectDatabase() {
         : {})
     });
 
+    if (concessionV250Dev) {
+      await concessionDevSafety.verifyTestConnection(
+        mongoose.connection.db
+      );
+    }
+
     isMongoConnected = true;
     app.locals.isMongoConnected = true;
 
     console.log('Đã kết nối MongoDB thành công.');
     console.log('Database:', mongoose.connection.name);
 
-    await seedDatabaseIfEmpty();
+    mongoRecoveryAttempts = 0;
+
+    if (!concessionV250Dev) {
+      await seedDatabaseIfEmpty();
+    }
   } catch (error) {
     migrationVerificationLifecycle
       .invalidateProductionMigrationVerification();
     isMongoConnected = false;
     app.locals.isMongoConnected = false;
 
+    if (concessionV250Dev) {
+      throw new Error('CONCESSION_TEST_DATABASE_STARTUP_FAILED');
+    }
+
     console.error(
       'Không thể kết nối MongoDB:',
-      error.message
+      error.name || 'UnknownError',
+      error.code || ''
     );
+  } finally {
+    mongoConnectionInFlight = false;
+
+    if (mongoose.connection.readyState !== 1) {
+      scheduleMongoRecovery();
+    }
   }
 }
 
@@ -2618,10 +3360,39 @@ mongoose.connection.on('disconnected', () => {
   isMongoConnected = false;
   app.locals.isMongoConnected = false;
 
-  console.warn('MongoDB đã ngắt kết nối.');
+  mongoDisconnectedAt = Date.now();
+
+  console.warn('MongoDB disconnected.', {
+    pid: process.pid,
+    readyState: mongoose.connection.readyState
+  });
+
+  if (concessionV250Dev) {
+    console.error('CONCESSION_TEST_DATABASE_DISCONNECTED');
+    process.exit(1);
+    return;
+  }
+
+  scheduleMongoRecovery();
 });
 
 mongoose.connection.on('connected', () => {
+  if (concessionV250Dev) {
+    return;
+  }
+
+  mongoDisconnectedAt = null;
+  mongoRecoveryAttempts = 0;
+
+  if (mongoRecoveryTimer) {
+    clearTimeout(mongoRecoveryTimer);
+    mongoRecoveryTimer = null;
+  }
+
+  console.log('[MongoRecovery] connected', {
+    pid: process.pid,
+    readyState: mongoose.connection.readyState
+  });
   refreshProductionMigrationState().catch(() => {
     migrationVerificationLifecycle
       .invalidateProductionMigrationVerification();
@@ -2638,13 +3409,117 @@ mongoose.connection.on('connected', () => {
 
 // ====================== START SERVER ======================
 
-if (require.main === module) {
+async function startConcessionV250Server() {
+  concessionDevSafety.validateTestEnvironment(process.env);
+
+  await connectDatabase();
+
+  if (
+    !isMongoConnected ||
+    mongoose.connection.readyState !== 1 ||
+    mongoose.connection.name !== concessionDevSafety.TEST_DATABASE
+  ) {
+    throw new Error('CONCESSION_TEST_DATABASE_NOT_READY');
+  }
+
+  await concessionDevSafety.verifyTestConnection(
+    mongoose.connection.db
+  );
+
+  await app.locals.initializeConcessionAdmin();
+
+  const { createExpirationWorker } =
+    require('./services/concessionExpirationWorker');
+
+  const paymentRouter =
+    require('./routes/sepayPayments');
+
+  const ConcessionPaymentIntent =
+    require('./models/PaymentIntent');
+
+  if (
+    typeof paymentRouter.expireConcessionIntent !== 'function'
+  ) {
+    throw new Error('CONCESSION_EXPIRATION_HANDLER_REQUIRED');
+  }
+
+  const expirationWorker = createExpirationWorker({
+    intervalMs: 15000,
+    batchSize: 50,
+
+    loadExpired: async (now, limit) => {
+      if (
+        mongoose.connection.readyState !== 1 ||
+        mongoose.connection.name !== concessionDevSafety.TEST_DATABASE
+      ) {
+        throw new Error('CONCESSION_TEST_DATABASE_NOT_READY');
+      }
+
+      return ConcessionPaymentIntent.find({
+        status: 'pending',
+        expiresAt: { $lte: now }
+      })
+        .sort({ expiresAt: 1, _id: 1 })
+        .limit(limit)
+        .maxTimeMS(5000);
+    },
+
+    expire: intent =>
+      paymentRouter.expireConcessionIntent(intent),
+
+    onError: error => {
+      console.error(
+        'CONCESSION_EXPIRATION_WORKER_ERROR:',
+        error.code || error.name
+      );
+    }
+  });
+
+  app.locals.concessionExpirationWorker =
+    expirationWorker;
+
+  const server = app.listen(
+    Number(concessionDevSafety.TEST_PORT),
+    concessionDevSafety.TEST_HOST,
+    () => {
+      expirationWorker.start();
+
+      console.log('CONCESSION_EXPIRATION_WORKER: STARTED');
+      console.log('CONCESSION_TEST_STARTUP: PASS');
+      console.log('CineNow Test: http://127.0.0.1:3002');
+    }
+  );
+
+  server.once('close', () => {
+    expirationWorker.stop();
+  });
+
+  mongoose.connection.once('disconnected', () => {
+    expirationWorker.stop();
+  });
+
+  server.on('error', () => {
+    expirationWorker.stop();
+    console.error('CONCESSION_TEST_HTTP_STARTUP_FAILED');
+    process.exit(1);
+  });
+
+  return server;
+}
+
+if (require.main === module && concessionV250Dev) {
+  startConcessionV250Server().catch(() => {
+    console.error('CONCESSION_TEST_STARTUP_BLOCKED');
+    process.exit(1);
+  });
+} else if (require.main === module) {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`CineNow API đang chạy trên cổng ${PORT}.`);
     console.log(`Health check: /api/health`);
   });
 
   // Khởi động kết nối database sau khi mở HTTP server.
+  mongoRecoveryEnabled = true;
   connectDatabase();
 }
 

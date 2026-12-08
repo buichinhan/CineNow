@@ -22,9 +22,265 @@ const {
 
 router.use(paymentMaintenanceGuard);
 
-function releaseIntentSeats(intent, session) {
+function concessionLifecycleEnabled() {
+  return process.env.CINENOW_CONCESSION_V250_DEV === 'true';
+}
+
+async function applyConcessionPayment(intent, action, session) {
+  if (!concessionLifecycleEnabled()) return;
+
+  const safety = require('../services/concessionDevSafety');
+  const v = require('../services/concessionBusinessValidation');
+
+  safety.validateTestEnvironment(process.env);
+
+  v.ensure(
+    mongoose.connection.readyState === 1 &&
+    mongoose.connection.name === safety.TEST_DATABASE &&
+    session &&
+    session.client === mongoose.connection.getClient() &&
+    !session.hasEnded &&
+    session.inTransaction(),
+    'CONCESSION_PAYMENT_TRANSACTION_REQUIRED',
+    503
+  );
+
+  const data = intent.bookingData;
+
+  v.ensure(
+    data && Array.isArray(data.concessions),
+    'INVALID_PAYMENT_CONCESSIONS',
+    409
+  );
+
+  const {
+    normalizeStockItems
+  } = require('../services/concessionInventoryLifecycle');
+
+  const {
+    assertReservationSnapshot
+  } = require('../services/concessionVoucherQuote');
+
+  const {
+    resolveVoucherGift
+  } = require('../services/concessionVoucherPolicy');
+
+  const hasSnapshot = Object.prototype.hasOwnProperty.call(
+    data, 'concessionStockItems'
+  );
+
+  let expectedStock = null;
+
+  if (hasSnapshot) {
+    v.ensure(
+      Array.isArray(data.concessionStockItems),
+      'INVALID_CONCESSION_STOCK_SNAPSHOT',
+      409
+    );
+
+    expectedStock = data.concessionStockItems.length
+      ? normalizeStockItems(data.concessionStockItems)
+      : [];
+
+    if (data.freeItem) {
+      const gift = resolveVoucherGift({
+        discountType: 'FREE_ITEM',
+        freeItemName: data.freeItem
+      });
+
+      v.ensure(
+        data.voucherGift &&
+        data.voucherGift.productId === gift.productId &&
+        data.voucherGift.quantity === gift.quantity &&
+        data.voucherGift.unitPrice === 0 &&
+        data.voucherGift.total === 0 &&
+        expectedStock.some(item =>
+          item.productId === gift.productId &&
+          item.quantity >= gift.quantity
+        ),
+        'INVALID_VOUCHER_GIFT_SNAPSHOT',
+        409
+      );
+    } else {
+      v.ensure(
+        data.voucherGift == null,
+        'UNEXPECTED_VOUCHER_GIFT',
+        409
+      );
+    }
+
+    v.ensure(
+      expectedStock.length > 0 ||
+      (data.concessions.length === 0 && !data.freeItem),
+      'CONCESSION_STOCK_SNAPSHOT_REQUIRED',
+      409
+    );
+  } else {
+    v.ensure(
+      !data.freeItem && data.voucherGift == null,
+      'CONCESSION_FREE_ITEM_PENDING',
+      409
+    );
+  }
+
+  v.ensure(
+    action === 'SALE' || action === 'RELEASE',
+    'INVALID_INVENTORY_ACTION',
+    409
+  );
+
+  v.ensure(
+    action === 'SALE'
+      ? intent.status === 'pending' &&
+        intent.expiresAt instanceof Date &&
+        intent.expiresAt.getTime() > Date.now()
+      : ['expired', 'needs_review'].includes(intent.status),
+    'INVALID_CONCESSION_PAYMENT_STATE',
+    409
+  );
+
+  const reservations = mongoose.connection.db.collection(
+    'concessionreservations'
+  );
+
+  const rows = await reservations.find({
+    $or: [
+      { paymentIntentId: intent._id },
+      { bookingId: intent.bookingId }
+    ]
+  }, { session }).limit(2).toArray();
+
+  if (
+    hasSnapshot
+      ? expectedStock.length === 0
+      : data.concessions.length === 0
+  ) {
+    v.ensure(
+      rows.length === 0,
+      'UNEXPECTED_CONCESSION_RESERVATION',
+      409
+    );
+    return;
+  }
+
+  v.ensure(
+    rows.length === 1,
+    'CONCESSION_RESERVATION_REQUIRED',
+    409
+  );
+
+  const row = rows[0];
+
+  if (hasSnapshot) {
+    assertReservationSnapshot(expectedStock, row.items);
+  }
+
+  v.ensure(
+    String(row.bookingId) === String(intent.bookingId) &&
+    String(row.paymentIntentId) === String(intent._id) &&
+    String(row.userId) === String(intent.userId),
+    'RESERVATION_IDENTITY_MISMATCH',
+    409
+  );
+
+  v.ensure(
+    row.expiresAt instanceof Date &&
+    intent.expiresAt instanceof Date &&
+    row.expiresAt.getTime() === intent.expiresAt.getTime(),
+    'RESERVATION_EXPIRATION_MISMATCH',
+    409
+  );
+
+  const { createInventoryTransactionService } =
+    require('../services/concessionInventoryTransaction');
+
+  const service = await createInventoryTransactionService(
+    mongoose.connection
+  );
+
+  const identity = {
+    bookingId: String(intent.bookingId),
+    paymentIntentId: String(intent._id),
+    userId: String(intent.userId)
+  };
+
+  if (action === 'SALE') {
+    v.ensure(
+      intent.status === 'pending' &&
+      intent.expiresAt.getTime() > Date.now(),
+      'PAYMENT_NOT_COMMITTABLE',
+      409
+    );
+
+    return service.commit(identity, session);
+  }
+
+  if (action === 'RELEASE') {
+    v.ensure(
+      ['expired', 'needs_review'].includes(intent.status),
+      'PAYMENT_NOT_RELEASABLE',
+      409
+    );
+
+    return service.release(identity, session);
+  }
+
+  throw new v.ConcessionError(
+    'INVALID_CONCESSION_PAYMENT_ACTION'
+  );
+}
+
+async function releaseIntentSeats(intent, session) {
+  if (concessionLifecycleEnabled()) {
+    await applyConcessionPayment(
+      intent,
+      'RELEASE',
+      session
+    );
+  }
+
   const options = session ? { session } : {};
-  return SeatReservation.deleteMany({ bookingId: intent.bookingId }, options);
+
+  return SeatReservation.deleteMany(
+    { bookingId: intent.bookingId },
+    options
+  );
+}
+
+async function expireIntentAtomically(intent, userId) {
+  const session = await mongoose.startSession();
+
+  try {
+    return await session.withTransaction(async () => {
+      const expired = await PaymentIntent.findOneAndUpdate(
+        {
+          _id: intent._id,
+          userId,
+          status: 'pending',
+          expiresAt: { $lte: new Date() }
+        },
+        { $set: { status: 'expired' } },
+        { new: true, session }
+      );
+
+      if (expired) {
+        await releaseIntentSeats(expired, session);
+        return expired;
+      }
+
+      return PaymentIntent.findOne({
+        _id: intent._id,
+        userId
+      }).session(session);
+
+    }, {
+      readConcern: { level: 'snapshot' },
+      writeConcern: { w: 'majority' },
+      readPreference: 'primary'
+    });
+  } finally {
+    await session.endSession();
+  }
 }
 
 router.get('/:id', authMiddleware, async (req, res) => {
@@ -54,19 +310,29 @@ router.get('/:id', authMiddleware, async (req, res) => {
       intent.status === 'pending' &&
       intent.expiresAt.getTime() <= Date.now()
     ) {
-      const expiredIntent = await PaymentIntent.findOneAndUpdate(
-        {
-          _id: intent._id,
-          status: 'pending',
-          expiresAt: { $lte: new Date() },
-        },
-        { $set: { status: 'expired' } },
-        { new: true }
-      );
-      if (expiredIntent) {
-        await releaseIntentSeats(expiredIntent);
+      if (concessionLifecycleEnabled()) {
+        intent = await expireIntentAtomically(
+          intent,
+          req.userId
+        );
+      } else {
+        const expiredIntent = await PaymentIntent.findOneAndUpdate(
+          {
+            _id: intent._id,
+            status: 'pending',
+            expiresAt: { $lte: new Date() },
+          },
+          { $set: { status: 'expired' } },
+          { new: true }
+        );
+
+        if (expiredIntent) {
+          await releaseIntentSeats(expiredIntent);
+        }
+
+        intent = expiredIntent ||
+          await PaymentIntent.findById(intent._id);
       }
-      intent = expiredIntent || await PaymentIntent.findById(intent._id);
       if (!intent) {
         return res.status(404).json({
           success: false,
@@ -381,7 +647,16 @@ router.post('/webhook', async (req, res) => {
       }
 
       // Keep existing booking persistence and financial logic.
+      if (concessionLifecycleEnabled()) {
+        await applyConcessionPayment(
+          intent,
+          'SALE',
+          session
+        );
+      }
+
       const paidAt = new Date();
+
       await persistBookingData({
         ...intent.bookingData,
         paidAt,
@@ -435,5 +710,24 @@ router.post('/webhook', async (req, res) => {
     }
   }
 });
+
+router.expireConcessionIntent = async function (intent) {
+  if (!concessionLifecycleEnabled()) {
+    throw new Error('CONCESSION_TEST_MODE_REQUIRED');
+  }
+
+  const safety = require('../services/concessionDevSafety');
+
+  safety.validateTestEnvironment(process.env);
+
+  await safety.verifyTestConnection(
+    mongoose.connection.db
+  );
+
+  return expireIntentAtomically(
+    intent,
+    intent.userId
+  );
+};
 
 module.exports = router;

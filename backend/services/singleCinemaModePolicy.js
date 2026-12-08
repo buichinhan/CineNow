@@ -6,6 +6,20 @@ const DATABASES = Object.freeze({
 });
 
 function resolveMode(env = {}, databaseName) {
+    if (env.CINENOW_CONCESSION_V250_DEV === "true") {
+        return (
+            databaseName === "cinenow_concession_v250_test" &&
+            env.NODE_ENV === "development" &&
+            env.CINENOW_SINGLE_CINEMA_DEV === "true" &&
+            env.CINENOW_SINGLE_CINEMA_PRODUCTION === "false" &&
+            env.CINENOW_PRODUCTION_WRITE_GATE === "false"
+        ) ? "TEST" : "BLOCKED";
+    }
+
+    if (databaseName === "cinenow_concession_v250_test") {
+        return "BLOCKED";
+    }
+
     const dev =
         env.CINENOW_SINGLE_CINEMA_DEV === "true";
 

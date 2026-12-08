@@ -10,6 +10,29 @@ function isPricingEnvironmentAllowed({
     databaseName,
     migrationVerified = false
 } = {}) {
+    if (
+        env.CINENOW_CONCESSION_V250_DEV === "true" ||
+        databaseName === "cinenow_concession_v250_test"
+    ) {
+        try {
+            const safety = require("./concessionDevSafety");
+
+            safety.validateTestEnvironment(env);
+
+            const policy = resolvePolicy({
+                env,
+                databaseName,
+                migrationVerified: false
+            });
+
+            return databaseName === safety.TEST_DATABASE &&
+                policy.mode === "TEST" &&
+                policy.showtimeWrites === true;
+        } catch {
+            return false;
+        }
+    }
+
     if (env.CINENOW_SINGLE_CINEMA_PRODUCTION === "true") {
         const policy = resolvePolicy({
             env,

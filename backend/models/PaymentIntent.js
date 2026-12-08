@@ -64,4 +64,29 @@ const paymentIntentSchema = new mongoose.Schema(
 
 paymentIntentSchema.index({ status: 1, expiresAt: 1 });
 
+if (process.env.CINENOW_CONCESSION_V250_DEV === 'true') {
+  paymentIntentSchema.add({
+    idempotencyKey: {
+      type: String,
+      match: /^[a-f0-9]{64}$/,
+      immutable: true
+    },
+    requestFingerprint: {
+      type: String,
+      match: /^[a-f0-9]{64}$/,
+      immutable: true
+    }
+  });
+
+  paymentIntentSchema.index(
+    { userId: 1, idempotencyKey: 1 },
+    {
+      name: 'concession_user_idempotency_unique',
+      unique: true,
+      partialFilterExpression: {
+        idempotencyKey: { $type: 'string' }
+      }
+    }
+  );
+}
 module.exports = mongoose.model('PaymentIntent', paymentIntentSchema);

@@ -1,0 +1,214 @@
+.cv250-page {
+    color: #f1f5f9;
+    display: grid;
+    gap: 20px;
+}
+
+.cv250-page .cv250-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.cv250-page h2 {
+    margin: 0 0 8px;
+    font-size: 24px;
+}
+
+.cv250-page p {
+    color: #94a3b8;
+    margin: 0;
+}
+
+.cv250-page button {
+    border: 1px solid #475569;
+    border-radius: 8px;
+    padding: 10px 16px;
+    background: #1e293b;
+    color: #f8fafc;
+    cursor: pointer;
+}
+
+.cv250-page button:disabled {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
+.cv250-page .cv250-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+}
+
+.cv250-page .cv250-card {
+    display: grid;
+    gap: 12px;
+    padding: 20px;
+    background: #172033;
+    border: 1px solid #334155;
+    border-radius: 12px;
+}
+
+.cv250-page .cv250-card span {
+    color: #94a3b8;
+    font-size: 14px;
+}
+
+.cv250-page .cv250-card strong {
+    font-size: 30px;
+}
+
+.cv250-page .cv250-notice,
+.cv250-page .cv250-error {
+    padding: 14px;
+    border-radius: 8px;
+    border: 1px solid #475569;
+}
+
+.cv250-page .cv250-error {
+    border-color: #991b1b;
+    color: #fca5a5;
+}
+
+/* CineNow V2.5.0 - scoped management styles */
+
+.cv250-page .cv250-management {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+}
+
+.cv250-page .cv250-tabs,
+.cv250-page .cv250-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.cv250-page .cv250-tabs button[aria-pressed="true"] {
+    background: #334155;
+    border-color: #fbbf24;
+    color: #fbbf24;
+}
+
+.cv250-page .cv250-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 12px;
+    padding: 16px;
+    background: #172033;
+    border: 1px solid #334155;
+    border-radius: 12px;
+}
+
+.cv250-page .cv250-field {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    font-size: 14px;
+    color: #cbd5e1;
+}
+
+.cv250-page .cv250-field input,
+.cv250-page .cv250-field select,
+.cv250-page .cv250-field textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 11px 12px;
+    color: #f1f5f9;
+    background: #0f172a;
+    border: 1px solid #475569;
+    border-radius: 8px;
+    font: inherit;
+}
+
+.cv250-page .cv250-field textarea {
+    min-height: 80px;
+    resize: vertical;
+}
+
+.cv250-page .cv250-field input:focus,
+.cv250-page .cv250-field select:focus,
+.cv250-page .cv250-field textarea:focus {
+    outline: 2px solid #fbbf24;
+    outline-offset: 2px;
+}
+
+.cv250-page .cv250-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid #334155;
+    border-radius: 12px;
+}
+
+.cv250-page .cv250-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 13px;
+}
+
+.cv250-page .cv250-table th,
+.cv250-page .cv250-table td {
+    padding: 14px;
+    border-bottom: 1px solid #334155;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+
+.cv250-page .cv250-table th {
+    background: #1e293b;
+    color: #94a3b8;
+    white-space: nowrap;
+}
+
+.cv250-page .cv250-table td {
+    background: #172033;
+}
+
+.cv250-page .cv250-editor {
+    padding: 20px;
+    border: 1px solid #475569;
+    background: #172033;
+    border-radius: 12px;
+}
+
+.cv250-page .cv250-editor form,
+.cv250-page .cv250-editor fieldset {
+    display: grid;
+    gap: 16px;
+}
+
+.cv250-page .cv250-editor fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+}
+
+.cv250-page .cv250-component-row {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(80px, 1fr) auto;
+    align-items: end;
+    gap: 10px;
+}
+
+.cv250-page .cv250-low {
+    color: #fbbf24;
+    font-weight: 600;
+}
+
+@media (max-width: 700px) {
+    .cv250-page .cv250-component-row {
+        grid-template-columns: 1fr;
+    }
+
+    .cv250-page .cv250-filters {
+        align-items: stretch;
+        flex-direction: column;
+    }
+}

@@ -26,6 +26,9 @@ import "./App.css";
 // ==================== PAGES ====================
 
 import Dashboard from "./pages/Dashboard";
+import Concessions from "./pages/Concessions";
+import { concessionEnabled } from "./services/concessionApi";
+import { Popcorn } from "lucide-react";
 import Movies from "./pages/Movies";
 import Cinemas from "./pages/Cinemas";
 import Showtimes from "./pages/Showtimes";
@@ -51,6 +54,11 @@ import {
 // ==================== SIDEBAR MENU ====================
 
 const menuItems = [
+  ...(concessionEnabled ? [{
+    id: "concessions",
+    name: "Quản lý bắp nước",
+    icon: Popcorn
+  }] : []),
 
   {
     id: "customers",
@@ -258,6 +266,10 @@ function App() {
 
   const renderPage = () => {
     switch (activePage) {
+      case "concessions":
+        return concessionEnabled
+          ? <Concessions />
+          : <Dashboard onNavigate={navigate} />;
       case "dashboard":
         return <Dashboard onNavigate={navigate} />;
 
