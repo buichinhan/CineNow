@@ -45,12 +45,12 @@ export default function Login({ onLogin }) {
             Cine<span>Now</span>
           </h1>
 
-          <p>ADMIN MANAGEMENT SYSTEM</p>
+          <p>STAFF & ADMIN SYSTEM</p>
         </div>
 
         <div className="cn-login-heading">
-          <h2>Đăng nhập quản trị</h2>
-          <p>Chào mừng trở lại hệ thống CineNow.</p>
+          <h2>Đăng nhập CineNow</h2>
+          <p>Dành cho quản trị viên và nhân viên.</p>
         </div>
 
         <form onSubmit={handleSubmit}>
@@ -61,7 +61,7 @@ export default function Login({ onLogin }) {
             <input
               id="admin-email"
               type="email"
-              placeholder="Nhập email quản trị"
+              placeholder="Nhập email tài khoản"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               autoComplete="username"
@@ -126,7 +126,7 @@ export default function Login({ onLogin }) {
 
         <div className="cn-login-footer">
           <ShieldCheck size={17} />
-          <span>Chỉ dành cho quản trị viên CineNow</span>
+          <span>Truy cập theo quyền tài khoản được cấp</span>
         </div>
       </div>
     </div>

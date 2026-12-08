@@ -100,7 +100,28 @@ const requireAdmin = (req, res, next) => {
   return next();
 };
 
+const requireStaffOrAdmin = (req, res, next) => {
+  if (!req.authUser) {
+    return reject(
+      res,
+      401,
+      "Bạn chưa đăng nhập."
+    );
+  }
+
+  if (!["staff", "admin"].includes(req.authUser.role)) {
+    return reject(
+      res,
+      403,
+      "Bạn không có quyền truy cập chức năng nhân viên."
+    );
+  }
+
+  return next();
+};
+
 module.exports = {
   requireAuth,
   requireAdmin,
+  requireStaffOrAdmin,
 };

@@ -604,6 +604,8 @@ app.use('/api/movie-reviews', require('./routes/movieReviewRoutes'));
 app.use('/api/showtimes', showtimeRoutes);
 app.use('/api/cinemas', cinemaRoutes);
 app.use('/api/ticket-pricing', require('./routes/ticketPricingRoutes'));
+app.use('/api/admin/staff', require('./routes/adminStaff'));
+app.use('/api/staff', require('./routes/staff'));
 app.use('/api/admin', adminRoutes);
 
 // ====================== VOUCHER & LOYALTY ROUTES ======================
