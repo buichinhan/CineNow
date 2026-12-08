@@ -119,6 +119,32 @@ export async function verifyAdmin(token) {
   );
 }
 
+export async function loginWebUser(email, password) {
+  const result = await request(
+    "/api/auth/login",
+    {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }
+  );
+
+  if (!result.success || !result.token) {
+    throw new Error("Không nhận được phiên đăng nhập.");
+  }
+
+  const webUser = await verifyWebUser(result.token);
+  if (!webUser.success || !["admin", "staff"].includes(webUser.user?.role)) {
+    throw new Error("Tài khoản không có quyền truy cập web quản trị.");
+  }
+
+  saveAdminToken(result.token);
+  return webUser.user;
+}
+
+export async function verifyWebUser(token) {
+  return request("/api/staff/me", {}, token);
+}
+
 export function logoutAdmin() {
   clearAdminToken();
 }
@@ -419,6 +445,53 @@ export async function deleteAdminVoucher(id) {
     {
       method: "DELETE",
     }
+  );
+}
+
+// ==================== STAFF ACCOUNTS ====================
+
+export async function getStaffAccounts() {
+  return request("/api/admin/staff");
+}
+
+export async function createStaffAccount(data) {
+  return request("/api/admin/staff", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+// ==================== COUNTER CONCESSION ORDERS ====================
+
+export async function getConcessionCatalog() {
+  return request("/api/concessions");
+}
+
+export async function getConcessionOrders() {
+  return request("/api/staff/concession-orders");
+}
+
+export async function createConcessionOrder(data) {
+  return request("/api/staff/concession-orders", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateConcessionOrderStatus(id, status) {
+  return request(
+    `/api/staff/concession-orders/${encodeURIComponent(id)}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }
+  );
+}
+
+export async function confirmConcessionOrderPayment(id) {
+  return request(
+    `/api/staff/concession-orders/${encodeURIComponent(id)}/payment`,
+    { method: "PATCH" }
   );
 }
 

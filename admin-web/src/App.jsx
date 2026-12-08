@@ -13,7 +13,8 @@ import {
   ChevronRight,
   Clapperboard,
   Ticket,
-TicketPercent,
+  TicketPercent,
+  ShoppingBag,
   LogOut,
 } from "lucide-react";
 
@@ -29,11 +30,13 @@ import Login from "./pages/Login";
 import Bookings from "./pages/Bookings";
 import Vouchers from "./pages/Vouchers";
 import Customers from "./pages/Customers";
+import ConcessionOrders from "./pages/ConcessionOrders";
+import StaffAccounts from "./pages/StaffAccounts";
 // ==================== API ====================
 
 import {
-  loginAdmin,
-  verifyAdmin,
+  loginWebUser,
+  verifyWebUser,
   getAdminToken,
   logoutAdmin,
 } from "./services/api";
@@ -73,10 +76,20 @@ const menuItems = [
     icon: Ticket,
   },
   {
-  id: "vouchers",
-  name: "Quản lý Voucher",
-  icon: TicketPercent,
-},
+    id: "vouchers",
+    name: "Quản lý Voucher",
+    icon: TicketPercent,
+  },
+  {
+    id: "concessionOrders",
+    name: "Đơn bắp nước",
+    icon: ShoppingBag,
+  },
+  {
+    id: "staff",
+    name: "Tài khoản nhân viên",
+    icon: Users,
+  },
 ];
 
 // ==================== APP ====================
@@ -85,7 +98,7 @@ function App() {
   const [activePage, setActivePage] = useState("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const [adminUser, setAdminUser] = useState(null);
+  const [webUser, setWebUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
 
   // ==================== RESTORE SESSION ====================
@@ -104,20 +117,23 @@ function App() {
       }
 
       try {
-        const result = await verifyAdmin(token);
+        const result = await verifyWebUser(token);
 
-        if (!result.success || result.user?.role !== "admin") {
-          throw new Error("Không có quyền quản trị.");
+        if (!result.success || !["admin", "staff"].includes(result.user?.role)) {
+          throw new Error("Tài khoản không có quyền truy cập.");
         }
 
         if (active) {
-          setAdminUser(result.user);
+          setWebUser(result.user);
+          setActivePage(
+            result.user.role === "staff" ? "concessionOrders" : "dashboard"
+          );
         }
       } catch {
         logoutAdmin();
 
         if (active) {
-          setAdminUser(null);
+          setWebUser(null);
         }
       } finally {
         if (active) {
@@ -136,10 +152,12 @@ function App() {
   // ==================== LOGIN ====================
 
   const handleLogin = async (email, password) => {
-    const user = await loginAdmin(email, password);
+    const user = await loginWebUser(email, password);
 
-    setAdminUser(user);
-    setActivePage("dashboard");
+    setWebUser(user);
+    setActivePage(
+      user.role === "staff" ? "concessionOrders" : "dashboard"
+    );
     setSidebarOpen(false);
   };
 
@@ -148,19 +166,22 @@ function App() {
   const handleLogout = () => {
     logoutAdmin();
 
-    setAdminUser(null);
+    setWebUser(null);
     setActivePage("dashboard");
     setSidebarOpen(false);
   };
 
   // ==================== NAVIGATION ====================
 
-  const current =
-    menuItems.find((item) => item.id === activePage) ||
-    menuItems[0];
+  const visibleMenuItems = webUser?.role === "staff"
+    ? menuItems.filter((item) => item.id === "concessionOrders")
+    : menuItems;
+
+  const current = visibleMenuItems.find((item) => item.id === activePage)
+    || visibleMenuItems[0];
 
   const navigate = (id) => {
-    if (!menuItems.some((item) => item.id === id)) {
+    if (!visibleMenuItems.some((item) => item.id === id)) {
       return;
     }
 
@@ -179,7 +200,7 @@ function App() {
         >
           <Clapperboard size={42} color="#E50914" />
 
-          <h2>Đang xác thực CineNow Admin...</h2>
+          <h2>Đang xác thực tài khoản CineNow...</h2>
 
           <p>Vui lòng chờ trong giây lát.</p>
         </div>
@@ -189,17 +210,17 @@ function App() {
 
   // ==================== NOT LOGGED IN ====================
 
-  if (!adminUser) {
+  if (!webUser) {
     return <Login onLogin={handleLogin} />;
   }
 
-  // ==================== ADMIN PROFILE ====================
+  // ==================== WEB USER PROFILE ====================
 
-  const adminName =
-    adminUser.fullName || "Administrator";
+  const userName = webUser.fullName || (
+    webUser.role === "staff" ? "Nhân viên" : "Administrator"
+  );
 
-  const adminInitial =
-    adminName.charAt(0).toUpperCase();
+  const userInitial = userName.charAt(0).toUpperCase();
 
   // ==================== PAGE RENDERING ====================
 
@@ -221,10 +242,16 @@ function App() {
 
       case "bookings":
         return <Bookings />;
-          case "vouchers":
-  return <Vouchers />;
+      case "vouchers":
+        return <Vouchers />;
+      case "concessionOrders":
+        return <ConcessionOrders userRole={webUser.role} />;
+      case "staff":
+        return webUser.role === "admin" ? <StaffAccounts /> : null;
       default:
-        return <Dashboard onNavigate={navigate} />;
+        return webUser.role === "admin"
+          ? <Dashboard onNavigate={navigate} />
+          : <ConcessionOrders userRole={webUser.role} />;
     }
   };
 
@@ -256,16 +283,16 @@ function App() {
               Cine<span>Now</span>
             </h2>
 
-            <small>ADMIN PANEL</small>
+            <small>{webUser.role === "staff" ? "STAFF PANEL" : "ADMIN PANEL"}</small>
           </div>
         </div>
 
         <div className="nav-caption">
-          QUẢN TRỊ HỆ THỐNG
+          {webUser.role === "staff" ? "NGHIỆP VỤ NHÂN VIÊN" : "QUẢN TRỊ HỆ THỐNG"}
         </div>
 
         <nav className="sidebar-nav">
-          {menuItems.map(
+          {visibleMenuItems.map(
             ({ id, name, icon: Icon }) => (
               <button
                 key={id}
@@ -290,18 +317,18 @@ function App() {
           )}
         </nav>
 
-        {/* ADMIN PROFILE */}
+        {/* WEB USER PROFILE */}
 
         <div className="sidebar-bottom">
           <div className="admin-profile">
             <div className="avatar">
-              {adminInitial}
+              {userInitial}
             </div>
 
             <div>
-              <strong>{adminName}</strong>
+              <strong>{userName}</strong>
 
-              <small>{adminUser.email}</small>
+              <small>{webUser.email}</small>
             </div>
           </div>
 
@@ -336,7 +363,7 @@ function App() {
               <h1>{current.name}</h1>
 
               <p>
-                Hệ thống quản trị rạp chiếu phim CineNow
+                Hệ thống quản lý và vận hành rạp CineNow
               </p>
             </div>
           </div>
@@ -352,7 +379,7 @@ function App() {
             <Bell size={20} />
 
             <div className="header-avatar">
-              {adminInitial}
+              {userInitial}
             </div>
           </div>
         </header>

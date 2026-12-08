@@ -1,0 +1,54 @@
+.co-page { color: #e9e9ef; }
+.co-heading { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:22px; }
+.co-heading h2 { margin:0 0 7px; font-size:24px; }
+.co-heading p { margin:0; color:#9898a5; font-size:14px; }
+.co-heading-actions,.co-modal-actions { display:flex; gap:10px; align-items:center; }
+.co-button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:0; border-radius:8px; padding:11px 15px; color:#fff; font-weight:600; cursor:pointer; }
+.co-button:disabled { opacity:.55; cursor:wait; }
+.co-primary { background:#e50914; }
+.co-primary:hover { background:#bd0710; }
+.co-secondary { background:#30313a; border:1px solid #41424d; }
+.co-panel { background:#1c1c24; border:1px solid #30303b; border-radius:13px; overflow:hidden; }
+.co-table-wrap { overflow-x:auto; }
+.co-table { width:100%; min-width:1050px; border-collapse:collapse; text-align:left; }
+.co-table th { padding:14px; background:#22222b; color:#aaaab5; font-size:12px; white-space:nowrap; }
+.co-table td { padding:14px; border-top:1px solid #30303b; font-size:13px; vertical-align:top; }
+.co-table td small { display:block; margin-top:5px; color:#999aa6; }
+.co-empty { padding:35px!important; text-align:center; color:#999aa6; }
+.co-status { display:inline-block; padding:6px 9px; border-radius:20px; font-size:11px; white-space:nowrap; background:#343540; color:#d5d5dc; }
+.co-status-received { background:#26354a; color:#9cc8ff; }
+.co-status-preparing { background:#49351e; color:#ffd18b; }
+.co-status-ready { background:#173b2a; color:#8ce5b1; }
+.co-status-completed { background:#243c34; color:#a0e3c4; }
+.co-status-cancelled { background:#462326; color:#ff9da2; }
+.co-actions { display:flex; flex-direction:column; gap:6px; min-width:130px; }
+.co-action-button,.co-link-button { border:1px solid #3e3f49; border-radius:6px; padding:7px 9px; background:#292a33; color:#e7e7ec; font-size:11px; cursor:pointer; text-align:left; }
+.co-action-button:hover,.co-link-button:hover { border-color:#e50914; }
+.co-link-button { display:block; margin-top:7px; color:#ffb6ba; }
+.co-alert { padding:12px 14px; margin:0 0 14px; border-radius:8px; font-size:13px; }
+.co-error { color:#ffb5b8; background:#4a2027; }
+.co-notice { color:#8ce5b1; background:#173b2a; }
+.co-overlay { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:18px; background:rgba(0,0,0,.78); }
+.co-modal { width:min(680px,100%); max-height:92vh; overflow-y:auto; padding:22px; border:1px solid #40404c; border-radius:14px; background:#202029; color:#eee; }
+.co-modal-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:18px; }
+.co-modal-heading h3 { display:flex; align-items:center; gap:9px; margin:0 0 6px; font-size:19px; }
+.co-modal-heading p { margin:0; color:#999aa6; font-size:12px; }
+.co-close { border:0; background:transparent; color:#ddd; cursor:pointer; }
+.co-field { display:flex; flex-direction:column; gap:7px; margin:14px 0; color:#c7c7d1; font-size:13px; }
+.co-field input,.co-field select,.co-product input { min-width:0; padding:10px 11px; border:1px solid #383843; border-radius:7px; outline:0; background:#14141b; color:#eee; }
+.co-field input:focus,.co-field select:focus,.co-product input:focus { border-color:#e50914; }
+.co-product-list { max-height:310px; overflow:auto; border:1px solid #33343e; border-radius:8px; }
+.co-product { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 12px; border-bottom:1px solid #30303b; }
+.co-product:last-child { border-bottom:0; }
+.co-product strong { display:block; font-size:12px; }
+.co-product small { display:block; margin-top:4px; color:#999aa6; font-size:11px; text-transform:capitalize; }
+.co-product input { width:74px; }
+.co-total { display:flex; justify-content:space-between; align-items:center; padding:15px 0; border-top:1px solid #393943; font-size:14px; }
+.co-total strong { color:#8ce5b1; font-size:18px; }
+.co-modal-actions { justify-content:flex-end; margin-top:10px; }
+@media(max-width:700px) {
+  .co-heading { align-items:flex-start; flex-direction:column; }
+  .co-heading-actions { width:100%; }
+  .co-heading-actions .co-button { flex:1; }
+  .co-modal { padding:16px; }
+}
