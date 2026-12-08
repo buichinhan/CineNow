@@ -8,6 +8,7 @@ import {
   Image,
   StatusBar,
 } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import MovieReviewsSection from '../components/MovieReviewsSection';
 
 export default function TicketDetailScreen({
@@ -18,19 +19,25 @@ export default function TicketDetailScreen({
 }) {
   if (!ticket) return null;
 
-  const isConfirmed = ticket.status === 'confirmed';
-  const isUsed = ticket.status === 'used';
+  const isUsed = ticket.status === 'used' || Boolean(ticket.checkedInAt);
+  const isConfirmed = ticket.status === 'confirmed' && !isUsed;
+  const isCancellationPending =
+    ticket.status === 'cancellation_requested';
   const isCancelled = ticket.status === 'cancelled';
 
   const statusText = isConfirmed
     ? 'ĐÃ XÁC NHẬN'
-    : isUsed
+    : isCancellationPending
+      ? 'CHỜ DUYỆT HỦY'
+      : isUsed
       ? 'ĐÃ SỬ DỤNG'
       : 'ĐÃ HỦY';
 
   const statusColor = isConfirmed
     ? '#4CD964'
-    : isUsed
+    : isCancellationPending
+      ? '#FFCA69'
+      : isUsed
       ? '#54A0FF'
       : '#FF5B65';
 
@@ -80,36 +87,62 @@ export default function TicketDetailScreen({
 
           <View style={styles.movieInfo}>
             <Text style={styles.movieTitle}>{ticket.movieTitle}</Text>
-            <Text style={styles.bookingCode}>
-              Mã vé: {ticket.bookingCode}
-            </Text>
+            {!isCancelled && (
+              <Text style={styles.bookingCode}>
+                Mã vé: {ticket.bookingCode}
+              </Text>
+            )}
             <Text style={styles.cinemaName}>{ticket.cinemaName}</Text>
           </View>
         </View>
 
-        <View style={styles.qrCard}>
-          <Text style={styles.qrTitle}>MÃ VÉ ĐIỆN TỬ</Text>
-
-          <View style={styles.qrPlaceholder}>
-            <View style={styles.qrCornerTopLeft} />
-            <View style={styles.qrCornerTopRight} />
-            <View style={styles.qrCornerBottomLeft} />
-            <Text style={styles.qrIcon}>▦</Text>
-            <Text style={styles.qrCode}>{ticket.bookingCode}</Text>
+        {isCancelled ? (
+          <View style={styles.cancelledQrCard}>
+            <Text style={styles.cancelledQrText}>
+              VÉ ĐÃ HỦY · MÃ VÉ ĐÃ VÔ HIỆU
+            </Text>
           </View>
+        ) : isUsed ? (
+          <View style={styles.cancelledQrCard}>
+            <Text style={styles.usedQrText}>VÉ ĐÃ CHECK-IN</Text>
+            <Text style={styles.usedQrTime}>
+              {ticket.checkedInAt
+                ? `Thời gian: ${new Date(ticket.checkedInAt).toLocaleString('vi-VN')}`
+                : 'Vé này đã được sử dụng'}
+            </Text>
+          </View>
+        ) : isCancellationPending ? (
+          <View style={styles.pendingQrCard}>
+            <Text style={styles.pendingQrText}>
+              YÊU CẦU HỦY ĐANG CHỜ DUYỆT
+            </Text>
+            <Text style={styles.pendingQrDescription}>
+              QR tạm ẩn cho đến khi Nhân viên xử lý yêu cầu.
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.qrCard}>
+            <Text style={styles.qrTitle}>MÃ VÉ ĐIỆN TỬ</Text>
 
-          <Text style={styles.qrDescription}>
-            {isConfirmed
-              ? 'Xuất trình thông tin vé khi đến rạp'
-              : isUsed
-                ? 'Vé này đã được sử dụng'
-                : 'Vé này đã bị hủy'}
-          </Text>
+            {ticket.ticketQr ? (
+              <QRCode
+                value={ticket.ticketQr}
+                size={190}
+                backgroundColor="#FFFFFF"
+                color="#111111"
+                quietZone={10}
+              />
+            ) : (
+              <Text style={styles.qrUnavailable}>
+                Mã QR chưa sẵn sàng. Hãy tải lại vé sau khi máy chủ được cập nhật.
+              </Text>
+            )}
 
-          <Text style={styles.qrNotice}>
-            Mã QR ở đây chỉ là hình minh họa cho giao diện.
-          </Text>
-        </View>
+            <Text style={styles.qrDescription}>
+              Xuất trình mã này cho Nhân viên tại cửa soát vé.
+            </Text>
+          </View>
+        )}
 
         <View style={styles.detailsCard}>
           <Text style={styles.sectionTitle}>THÔNG TIN SUẤT CHIẾU</Text>
@@ -168,21 +201,36 @@ export default function TicketDetailScreen({
             </Text>
           </View>
 
-          {isCancelled && (
-            <View style={styles.refundContainer}>
-              <Text style={styles.refundLabel}>Trạng thái hoàn tiền</Text>
-              <Text style={styles.refundValue}>
-                {ticket.refundStatus || 'Chưa có thông tin'}
-              </Text>
-            </View>
-          )}
+          {ticket.refundStatus &&
+            ticket.refundStatus !== 'Chưa yêu cầu' && (
+              <View style={styles.refundContainer}>
+                <Text style={styles.refundLabel}>
+                  {isCancelled
+                    ? 'Trạng thái hủy / hoàn tiền'
+                    : 'Trạng thái yêu cầu hủy'}
+                </Text>
+                <Text style={styles.refundValue}>
+                  {ticket.refundStatus || 'Chưa có thông tin'}
+                </Text>
+              </View>
+            )}
         </View>
 
-        {ticket.status !== 'cancelled' && ticket.movieId && (
-          <MovieReviewsSection
-            movieId={ticket.movieId}
-            token={token}
-          />
+        {ticket.status !== 'cancelled' &&
+          !isCancellationPending &&
+          ticket.movieId && (
+            <MovieReviewsSection
+              movieId={ticket.movieId}
+              token={token}
+            />
+          )}
+
+        {isCancellationPending && (
+          <View style={styles.pendingNotice}>
+            <Text style={styles.pendingNoticeText}>
+              Yêu cầu đang chờ Nhân viên xử lý. Vé chỉ được hủy sau khi được duyệt.
+            </Text>
+          </View>
         )}
 
         {isConfirmed && (
@@ -323,64 +371,18 @@ const styles = StyleSheet.create({
     letterSpacing: 1.5,
     marginBottom: 15,
   },
-  qrPlaceholder: {
-    width: 150,
-    height: 150,
-    backgroundColor: '#F1F1F1',
-    borderWidth: 1,
-    borderColor: '#DDDDDD',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  qrCornerTopLeft: {
-    position: 'absolute',
-    top: 8,
-    left: 8,
-    width: 25,
-    height: 25,
-    borderWidth: 5,
-    borderColor: '#111111',
-  },
-  qrCornerTopRight: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 25,
-    height: 25,
-    borderWidth: 5,
-    borderColor: '#111111',
-  },
-  qrCornerBottomLeft: {
-    position: 'absolute',
-    bottom: 8,
-    left: 8,
-    width: 25,
-    height: 25,
-    borderWidth: 5,
-    borderColor: '#111111',
-  },
-  qrIcon: {
-    color: '#111111',
-    fontSize: 70,
-  },
-  qrCode: {
-    color: '#222222',
-    fontSize: 10,
-    fontWeight: 'bold',
-    marginTop: -5,
-    letterSpacing: 1,
-  },
   qrDescription: {
     color: '#333333',
     fontSize: 12,
     fontWeight: '600',
-    marginTop: 14,
+    marginTop: 13,
     textAlign: 'center',
   },
-  qrNotice: {
-    color: '#777777',
-    fontSize: 10,
-    marginTop: 6,
+  qrUnavailable: {
+    maxWidth: 220,
+    color: '#A33',
+    fontSize: 12,
+    lineHeight: 18,
     textAlign: 'center',
   },
   detailsCard: {
@@ -505,6 +507,61 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 15,
     fontWeight: 'bold',
+  },
+  pendingNotice: {
+    backgroundColor: '#332A16',
+    borderRadius: 10,
+    padding: 13,
+    marginBottom: 12,
+  },
+  pendingNoticeText: {
+    color: '#FFCA69',
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
+  cancelledQrCard: {
+    alignItems: 'center',
+    padding: 18,
+    marginBottom: 16,
+    borderRadius: 14,
+    backgroundColor: '#292020',
+    borderWidth: 1,
+    borderColor: '#573035',
+  },
+  cancelledQrText: {
+    color: '#FF7777',
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+  },
+  usedQrText: {
+    color: '#54A0FF',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  usedQrTime: {
+    marginTop: 7,
+    color: '#CCCCCC',
+    fontSize: 11,
+  },
+  pendingQrCard: {
+    alignItems: 'center',
+    padding: 18,
+    marginBottom: 16,
+    borderRadius: 14,
+    backgroundColor: '#332A16',
+  },
+  pendingQrText: {
+    color: '#FFCA69',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  pendingQrDescription: {
+    marginTop: 6,
+    color: '#D5C9AE',
+    fontSize: 11,
+    textAlign: 'center',
   },
   footerText: {
     color: '#666666',

@@ -10,6 +10,12 @@ const {
   getInitialPaymentState,
   normalizeOrderItems,
 } = require("../services/concessionOrderPolicy");
+const {
+  getCancellationEligibility,
+} = require("../services/bookingCancellationPolicy");
+const {
+  verifyTicketQrToken,
+} = require("../services/ticketQrToken");
 
 const router = express.Router();
 router.use(requireAuth, requireStaffOrAdmin);
@@ -36,6 +42,311 @@ router.get("/me", (req, res) => {
       role: user.role,
     },
   });
+});
+
+router.post("/tickets/scan", async (req, res) => {
+  if (mongoose.connection.readyState !== 1) {
+    return databaseUnavailable(res);
+  }
+
+  const token = typeof req.body?.ticketQr === "string"
+    ? req.body.ticketQr.trim()
+    : "";
+  if (!token || token.length > 200) {
+    return res.status(400).json({
+      success: false,
+      message: "Mã QR vé không hợp lệ.",
+    });
+  }
+
+  const bookingId = verifyTicketQrToken(token);
+  if (!bookingId) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_TICKET_QR",
+      message: "QR không hợp lệ hoặc đã bị chỉnh sửa.",
+    });
+  }
+
+  try {
+    const booking = await Booking.findById(bookingId)
+      .populate("userId", "fullName email phone")
+      .lean();
+
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy vé còn hiệu lực.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        _id: booking._id,
+        bookingCode: booking.bookingCode,
+        movieTitle: booking.movieTitle,
+        cinemaName: booking.cinemaName,
+        room: booking.room,
+        date: booking.date,
+        time: booking.time,
+        seats: booking.seats,
+        totalPrice: booking.totalPrice,
+        paymentStatus: booking.paymentStatus,
+        status: booking.status,
+        checkedInAt: booking.checkedInAt,
+        user: booking.userId,
+        checkInEligible:
+          booking.status === "confirmed" &&
+          booking.paymentStatus === "paid" &&
+          !booking.checkedInAt,
+      },
+    });
+  } catch (error) {
+    console.error("Lỗi tra cứu vé QR:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Không thể tra cứu vé vừa quét.",
+    });
+  }
+});
+
+router.patch("/bookings/:id/check-in", async (req, res) => {
+  if (mongoose.connection.readyState !== 1) {
+    return databaseUnavailable(res);
+  }
+
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({
+      success: false,
+      message: "ID vé không hợp lệ.",
+    });
+  }
+
+  try {
+    const booking = await Booking.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        status: "confirmed",
+        paymentStatus: "paid",
+        checkedInAt: null,
+      },
+      {
+        $set: {
+          checkedInAt: new Date(),
+          checkedInBy: req.authUser._id,
+        },
+      },
+      { new: true, runValidators: true }
+    ).lean();
+
+    if (!booking) {
+      const current = await Booking.findById(req.params.id)
+        .select("status paymentStatus checkedInAt")
+        .lean();
+
+      if (!current) {
+        return res.status(404).json({
+          success: false,
+          message: "Không tìm thấy vé.",
+        });
+      }
+
+      const message = current.checkedInAt
+        ? "Vé này đã được check-in trước đó."
+        : current.status === "cancellation_requested"
+          ? "Vé đang chờ duyệt hủy, chưa thể check-in."
+          : current.status !== "confirmed"
+            ? "Vé đã bị hủy, không thể check-in."
+            : current.paymentStatus !== "paid"
+              ? "Vé chưa được xác nhận thanh toán."
+              : "Vé vừa được cập nhật. Hãy quét lại.";
+
+      return res.status(409).json({ success: false, message });
+    }
+
+    return res.json({
+      success: true,
+      message: "Check-in thành công.",
+      data: {
+        _id: booking._id,
+        bookingCode: booking.bookingCode,
+        checkedInAt: booking.checkedInAt,
+      },
+    });
+  } catch (error) {
+    console.error("Lỗi check-in vé:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Không thể check-in vé.",
+    });
+  }
+});
+
+router.get("/bookings", async (req, res) => {
+  if (mongoose.connection.readyState !== 1) {
+    return databaseUnavailable(res);
+  }
+
+  const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(
+    50,
+    Math.max(1, Number.parseInt(req.query.limit, 10) || 10)
+  );
+  const search = String(req.query.search || "").trim();
+  const status = String(req.query.status || "").trim();
+  const filter = {};
+
+  if (["confirmed", "cancellation_requested", "cancelled"].includes(status)) {
+    filter.status = status;
+  }
+
+  if (search) {
+    const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter.$or = [
+      { bookingCode: { $regex: safeSearch, $options: "i" } },
+      { movieTitle: { $regex: safeSearch, $options: "i" } },
+      { cinemaName: { $regex: safeSearch, $options: "i" } },
+    ];
+  }
+
+  try {
+    const [bookings, total] = await Promise.all([
+      Booking.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate("userId", "fullName email phone")
+        .lean(),
+      Booking.countDocuments(filter),
+    ]);
+
+    const data = bookings.map((booking) => ({
+      ...booking,
+      cancellationEligible:
+        booking.status === "cancellation_requested" &&
+        getCancellationEligibility(booking).eligible,
+    }));
+
+    return res.json({
+      success: true,
+      data,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error("Lỗi tải danh sách vé nhân viên:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Không thể tải danh sách vé.",
+    });
+  }
+});
+
+router.get("/bookings/:id", async (req, res) => {
+  if (mongoose.connection.readyState !== 1) {
+    return databaseUnavailable(res);
+  }
+
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({
+      success: false,
+      message: "ID đặt vé không hợp lệ.",
+    });
+  }
+
+  try {
+    const booking = await Booking.findById(req.params.id)
+      .populate("userId", "fullName email phone")
+      .lean();
+
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy vé.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        ...booking,
+        cancellationEligible:
+          booking.status === "cancellation_requested" &&
+          getCancellationEligibility(booking).eligible,
+      },
+    });
+  } catch (error) {
+    console.error("Lỗi tải chi tiết vé nhân viên:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Không thể tải chi tiết vé.",
+    });
+  }
+});
+
+router.patch("/bookings/:id/cancellation/reject", async (req, res) => {
+  if (mongoose.connection.readyState !== 1) {
+    return databaseUnavailable(res);
+  }
+
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({
+      success: false,
+      message: "ID đặt vé không hợp lệ.",
+    });
+  }
+
+  const note = String(req.body?.note || "").trim();
+  if (note.length > 300) {
+    return res.status(400).json({
+      success: false,
+      message: "Ghi chú không được vượt quá 300 ký tự.",
+    });
+  }
+
+  try {
+    const booking = await Booking.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        status: "cancellation_requested",
+      },
+      {
+        $set: {
+          status: "confirmed",
+          cancellationDecision: "rejected",
+          cancellationReviewedAt: new Date(),
+          cancellationReviewedBy: req.authUser._id,
+          cancellationReviewNote: note,
+          refundStatus: "Yêu cầu hủy bị từ chối - vé vẫn còn hiệu lực",
+        },
+      },
+      { new: true, runValidators: true }
+    ).lean();
+
+    if (!booking) {
+      return res.status(409).json({
+        success: false,
+        message: "Yêu cầu không còn chờ xử lý. Hãy tải lại danh sách.",
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Đã từ chối yêu cầu hủy. Vé vẫn còn hiệu lực.",
+      data: booking,
+    });
+  } catch (error) {
+    console.error("Lỗi từ chối yêu cầu hủy vé:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Không thể từ chối yêu cầu hủy vé.",
+    });
+  }
 });
 
 router.get("/concession-orders/catalog", (req, res) => {

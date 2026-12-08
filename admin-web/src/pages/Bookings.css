@@ -213,6 +213,11 @@
   background: rgba(229, 9, 20, .13);
 }
 
+.bk-status-cancellation_requested {
+  color: #ffca69;
+  background: rgba(240, 165, 30, .13);
+}
+
 .bk-status-pending {
   color: #ffca69;
   background: rgba(240, 165, 30, .13);
@@ -402,6 +407,50 @@
   border-radius: 8px;
   font-size: 12px;
   line-height: 1.7;
+}
+
+.bk-cancellation-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+  padding: 14px;
+  border: 1px solid #55462d;
+  border-radius: 9px;
+  background: #29251f;
+}
+
+.bk-cancellation-actions p {
+  margin: 0;
+  color: #d7c49f;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.bk-cancellation-actions textarea {
+  min-height: 72px;
+  padding: 10px;
+  border: 1px solid #4a4338;
+  border-radius: 7px;
+  outline: 0;
+  background: #1b1a18;
+  color: #eee;
+  resize: vertical;
+}
+
+.bk-cancellation-actions button {
+  justify-self: start;
+  padding: 10px 13px;
+  border: 0;
+  border-radius: 7px;
+  background: #e50914;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bk-cancellation-actions button:disabled {
+  opacity: .55;
+  cursor: wait;
 }
 
 @media (max-width: 700px) {

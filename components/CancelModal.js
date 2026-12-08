@@ -16,8 +16,6 @@ export default function CancelModal({
 }) {
   if (!ticket) return null;
 
-  const estimatedRefund = Math.round(ticket.totalPrice * 0.9);
-
   return (
     <Modal
       visible={visible}
@@ -34,7 +32,7 @@ export default function CancelModal({
           <Text style={styles.title}>Xác nhận hủy vé?</Text>
 
           <Text style={styles.description}>
-            Bạn có chắc chắn muốn yêu cầu hủy vé xem phim này không?
+            Yêu cầu cần Nhân viên duyệt và chỉ đủ điều kiện khi gửi trước giờ chiếu hơn 30 phút.
           </Text>
 
           <View style={styles.ticketInfo}>
@@ -55,37 +53,8 @@ export default function CancelModal({
             </Text>
           </View>
 
-          <View style={styles.refundBox}>
-            <View style={styles.refundRow}>
-              <Text style={styles.refundLabel}>Giá vé</Text>
-              <Text style={styles.refundValue}>
-                {ticket.totalPrice.toLocaleString('vi-VN')} VNĐ
-              </Text>
-            </View>
-
-            <View style={styles.refundRow}>
-              <Text style={styles.refundLabel}>
-                Phí hủy dự kiến (10%)
-              </Text>
-              <Text style={styles.feeValue}>
-                {Math.round(ticket.totalPrice * 0.1).toLocaleString('vi-VN')} VNĐ
-              </Text>
-            </View>
-
-            <View style={[styles.refundRow, styles.totalRow]}>
-              <Text style={styles.totalLabel}>
-                Tiền dự kiến được hoàn
-              </Text>
-              <Text style={styles.totalValue}>
-                {estimatedRefund.toLocaleString('vi-VN')} VNĐ
-              </Text>
-            </View>
-          </View>
-
           <Text style={styles.policy}>
-            Lưu ý: Đây chỉ là số tiền minh họa theo mức hoàn 90%.
-            Chính sách hủy và hoàn tiền thực tế cần được xác nhận
-            trước khi triển khai chức năng thanh toán.
+            Nếu được duyệt, điểm/voucher sẽ được xử lý theo quy định. Tiền vé đã thanh toán do Admin xử lý riêng.
           </Text>
 
           <View style={styles.buttonContainer}>
@@ -179,53 +148,6 @@ const styles = StyleSheet.create({
     color: '#BDBDBD',
     fontSize: 13,
     marginTop: 5,
-  },
-  refundBox: {
-    backgroundColor: '#222222',
-    padding: 14,
-    borderRadius: 12,
-    marginBottom: 12,
-  },
-  refundRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  refundLabel: {
-    flex: 1,
-    color: '#AAAAAA',
-    fontSize: 12,
-    marginRight: 8,
-  },
-  refundValue: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  feeValue: {
-    color: '#FF7777',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  totalRow: {
-    borderTopWidth: 1,
-    borderTopColor: '#3A3A3A',
-    paddingTop: 12,
-    marginTop: 2,
-    marginBottom: 0,
-  },
-  totalLabel: {
-    flex: 1,
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '600',
-    marginRight: 8,
-  },
-  totalValue: {
-    color: '#4CD964',
-    fontSize: 14,
-    fontWeight: 'bold',
   },
   policy: {
     color: '#777777',

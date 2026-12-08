@@ -11,6 +11,7 @@ const {
 
 // ĐĂNG KÝ
 router.post('/register', async (req, res) => {
+  console.log('Đã nhận POST /api/auth/register');
   try {
     const { fullName, email, phone, password } = req.body;
 

@@ -379,9 +379,73 @@ export async function getAdminBookingDetail(id) {
   return result.data;
 }
 
-export async function cancelAdminBooking(id) {
+export async function getStaffBookings(params = {}) {
+  const query = new URLSearchParams();
+
+  if (params.page) query.set("page", String(params.page));
+  if (params.limit) query.set("limit", String(params.limit));
+  if (params.search) query.set("search", params.search);
+  if (params.status) query.set("status", params.status);
+
+  return request(`/api/staff/bookings?${query.toString()}`);
+}
+
+export async function getStaffBookingDetail(id) {
+  const result = await request(
+    `/api/staff/bookings/${encodeURIComponent(id)}`
+  );
+
+  if (!result.success) {
+    throw new Error("Không thể tải chi tiết vé.");
+  }
+
+  return result.data;
+}
+
+export async function scanStaffTicket(ticketQr) {
+  return request("/api/staff/tickets/scan", {
+    method: "POST",
+    body: JSON.stringify({ ticketQr }),
+  });
+}
+
+export async function checkInStaffBooking(id) {
   return request(
-    `/api/admin/bookings/${encodeURIComponent(id)}/cancel`,
+    `/api/staff/bookings/${encodeURIComponent(id)}/check-in`,
+    { method: "PATCH" }
+  );
+}
+
+export async function approveStaffCancellation(id) {
+  return request(
+    `/api/staff/bookings/${encodeURIComponent(id)}/cancellation/approve`,
+    { method: "PATCH" }
+  );
+}
+
+export async function rejectStaffCancellation(id, note = "") {
+  return request(
+    `/api/staff/bookings/${encodeURIComponent(id)}/cancellation/reject`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ note }),
+    }
+  );
+}
+
+export async function approveAdminCancellation(id, reason = "") {
+  return request(
+    `/api/admin/bookings/${encodeURIComponent(id)}/cancellation/approve`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ reason }),
+    }
+  );
+}
+
+export async function confirmAdminBookingRefund(id) {
+  return request(
+    `/api/admin/bookings/${encodeURIComponent(id)}/refund`,
     {
       method: "PATCH",
     }

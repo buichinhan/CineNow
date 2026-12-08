@@ -342,7 +342,7 @@ router.get("/bookings", async (req, res) => {
       ];
     }
 
-    if (["confirmed", "cancelled"].includes(status)) {
+    if (["confirmed", "cancellation_requested", "cancelled"].includes(status)) {
       filter.status = status;
     }
 
@@ -458,63 +458,57 @@ router.get("/bookings/:id", async (req, res) => {
   }
 });
 
-// Admin hủy booking
-router.patch("/bookings/:id/cancel", async (req, res) => {
-  try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({
-        success: false,
-        message: "ID đặt vé không hợp lệ.",
-      });
-    }
+router.patch("/bookings/:id/cancel", (req, res) =>
+  res.status(409).json({
+    success: false,
+    message: "Hãy xử lý yêu cầu qua quy trình duyệt hủy vé.",
+  })
+);
 
-    const existing = await findBookingForInternalUse({
-      bookingId: req.params.id
+router.patch("/bookings/:id/refund", async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({
+      success: false,
+      message: "ID đặt vé không hợp lệ.",
     });
+  }
 
-    if (existing?.archived) {
-      return res.status(409).json({
-        success: false,
-        code: "ARCHIVED_BOOKING_READ_ONLY",
-        message: "Ve da luu tru, khong the huy."
-      });
-    }
-
+  try {
     const booking = await Booking.findOneAndUpdate(
       {
         _id: req.params.id,
-        status: "confirmed",
+        status: "cancelled",
+        paymentStatus: "paid",
+        refundStatus: "Chờ Admin xử lý hoàn tiền vé",
       },
       {
         $set: {
-          status: "cancelled",
+          paymentStatus: "refunded",
+          refundStatus: "Admin đã xác nhận hoàn tiền vé",
+          moneyRefundedAt: new Date(),
+          moneyRefundedBy: req.authUser._id,
         },
       },
-      {
-        new: true,
-        runValidators: true,
-      }
-    );
+      { new: true, runValidators: true }
+    ).lean();
 
     if (!booking) {
       return res.status(409).json({
         success: false,
-        message:
-          "Đơn không tồn tại hoặc đã được hủy trước đó.",
+        message: "Vé chưa hủy, chưa thanh toán hoặc đã được hoàn tiền.",
       });
     }
 
     return res.json({
       success: true,
-      message: "Đã hủy đơn đặt vé.",
+      message: "Đã ghi nhận Admin hoàn tiền vé.",
       data: booking,
     });
   } catch (error) {
-    console.error("Admin cancel booking error:", error);
-
+    console.error("Admin booking refund confirmation error:", error);
     return res.status(500).json({
       success: false,
-      message: "Không thể hủy đơn đặt vé.",
+      message: "Không thể ghi nhận hoàn tiền vé.",
     });
   }
 });

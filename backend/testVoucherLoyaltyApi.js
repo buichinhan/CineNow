@@ -261,6 +261,7 @@ const Booking = require('./models/Booking');
 const app = require('./server');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'cinenow_secret_key_2026';
+process.env.JWT_SECRET = JWT_SECRET;
 const TEST_USER_ID = '672000000000000000000001';
 const TEST_TOKEN = jwt.sign({ userId: TEST_USER_ID }, JWT_SECRET, { expiresIn: '1d' });
 
@@ -453,6 +454,12 @@ let mockBookings = [];
 function setupMocks() {
   const mongoose = require('mongoose');
   mongoose.connection.readyState = 1;
+  mongoose.startSession = async () => ({
+    withTransaction: async (callback) => callback(),
+    endSession: async () => {},
+  });
+  User.collection.findOne = async ({ _id }) =>
+    String(_id) === TEST_USER_ID ? { _id: TEST_USER_ID } : null;
 
   // Voucher mocks
   Voucher.findOne = (query) => {
@@ -559,10 +566,30 @@ function setupMocks() {
   Booking.findOne = (query) => {
     const found = mockBookings.find((b) => {
       if (query.bookingCode) return b.bookingCode === query.bookingCode;
+      if (query.$or) {
+        return query.$or.some((condition) =>
+          Object.entries(condition).some(([key, value]) =>
+            String(b[key]) === String(value)
+          )
+        );
+      }
       return false;
     });
     if (found) {
       found.save = function() { return Promise.resolve(this); };
+    }
+    const result = Promise.resolve(found || null);
+    result.session = () => result;
+    return result;
+  };
+  Booking.findOneAndUpdate = (query, update) => {
+    const found = mockBookings.find((booking) =>
+      String(booking._id) === String(query._id) &&
+      (!query.userId || String(booking.userId) === String(query.userId)) &&
+      (!query.status || booking.status === query.status)
+    );
+    if (found && update.$set) {
+      Object.assign(found, update.$set);
     }
     return Promise.resolve(found || null);
   };
@@ -806,6 +833,19 @@ async function runTestSuite() {
   {
     // Tạo 1 đơn vé có dùng 30 điểm và được cộng 12 điểm
     const initialUserPoints = mockUser.loyaltyPoints;
+    const futureShowtime = new Date(Date.now() + 60 * 60 * 1000);
+    const showtimeParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(futureShowtime);
+    const showtimeValues = Object.fromEntries(
+      showtimeParts.map(({ type, value }) => [type, value])
+    );
     const testCancelBooking = {
       _id: '672000000000000000000099',
       bookingCode: 'CN-CANCEL-TEST',
@@ -813,8 +853,8 @@ async function runTestSuite() {
       movieTitle: 'Phim Hủy Test',
       cinemaName: 'CineNow Landmark 81',
       room: 'PHÒNG 03',
-      date: '16.10.2026',
-      time: '19:00',
+      date: `${showtimeValues.day}.${showtimeValues.month}.${showtimeValues.year}`,
+      time: `${showtimeValues.hour}:${showtimeValues.minute}`,
       seats: ['H1'],
       seatTotal: 150000,
       totalPrice: 120000,
@@ -830,18 +870,31 @@ async function runTestSuite() {
       headers: { Authorization: `Bearer ${TEST_TOKEN}` },
     });
 
-    assert(res.status === 200, 'Hủy vé thành công');
-    assert(res.data.data.status === 'cancelled', 'Trạng thái vé chuyển sang cancelled');
+    assert(res.status === 200, 'Yêu cầu hủy được ghi nhận');
+    assert(
+      res.data.data.status === 'cancellation_requested',
+      'Vé chuyển sang trạng thái chờ Nhân viên duyệt'
+    );
+    assert(
+      res.data.data.refundStatus === 'Yêu cầu hủy đang chờ Nhân viên duyệt',
+      'Tiền và quyền lợi chưa được xử lý trước khi duyệt'
+    );
+    assert(
+      mockUser.loyaltyPoints === initialUserPoints,
+      'Điểm khách hàng chưa thay đổi trước khi yêu cầu được duyệt'
+    );
 
-    // Điểm dự kiến sau khi hoàn: initialUserPoints + 30 (hoàn điểm dùng) - 12 (thu hồi điểm thưởng)
-    const expectedPoints = initialUserPoints + 30 - 12;
-    assert(mockUser.loyaltyPoints === expectedPoints, `Số dư điểm được hoàn trả chính xác: ${mockUser.loyaltyPoints} (Hoàn +30đ dùng, Thu hồi -12đ tích lũy)`);
+    const duplicate = await request(
+      'POST',
+      `/api/bookings/${testCancelBooking._id}/cancel`,
+      { headers: { Authorization: `Bearer ${TEST_TOKEN}` } }
+    );
+    assert(duplicate.status === 409, 'Không thể gửi yêu cầu hủy trùng lặp');
 
-    // Kiểm tra lịch sử giao dịch PointTransaction REFUND
     const refundTxs = mockPointTransactions.filter(
       (tx) => tx.type === 'REFUND' && tx.bookingCode === 'CN-CANCEL-TEST'
     );
-    assert(refundTxs.length === 2, 'Ghi nhận đúng 2 giao dịch hoàn điểm (hoàn điểm đã dùng & thu hồi điểm tích lũy)');
+    assert(refundTxs.length === 0, 'Chưa ghi giao dịch hoàn điểm trước khi được duyệt');
   }
 
   // -------------------------------------------------------------------------

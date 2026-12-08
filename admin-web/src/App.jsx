@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import {
   LayoutDashboard,
@@ -15,6 +15,7 @@ import {
   Ticket,
   TicketPercent,
   ShoppingBag,
+  QrCode,
   LogOut,
 } from "lucide-react";
 
@@ -32,6 +33,10 @@ import Vouchers from "./pages/Vouchers";
 import Customers from "./pages/Customers";
 import ConcessionOrders from "./pages/ConcessionOrders";
 import StaffAccounts from "./pages/StaffAccounts";
+import StaffTickets from "./pages/StaffTickets";
+const StaffTicketScanner = lazy(
+  () => import("./pages/StaffTicketScanner")
+);
 // ==================== API ====================
 
 import {
@@ -74,6 +79,11 @@ const menuItems = [
     id: "bookings",
     name: "Quản lý đặt vé",
     icon: Ticket,
+  },
+  {
+    id: "ticketScanner",
+    name: "Quét vé QR",
+    icon: QrCode,
   },
   {
     id: "vouchers",
@@ -174,7 +184,9 @@ function App() {
   // ==================== NAVIGATION ====================
 
   const visibleMenuItems = webUser?.role === "staff"
-    ? menuItems.filter((item) => item.id === "concessionOrders")
+    ? menuItems.filter((item) =>
+        ["bookings", "ticketScanner", "concessionOrders"].includes(item.id)
+      )
     : menuItems;
 
   const current = visibleMenuItems.find((item) => item.id === activePage)
@@ -241,7 +253,15 @@ function App() {
         return <Customers />;
 
       case "bookings":
-        return <Bookings />;
+        return webUser.role === "staff"
+          ? <StaffTickets />
+          : <Bookings />;
+      case "ticketScanner":
+        return (
+          <Suspense fallback={<p style={{ color: "#aaa" }}>Đang tải trình quét QR...</p>}>
+            <StaffTicketScanner />
+          </Suspense>
+        );
       case "vouchers":
         return <Vouchers />;
       case "concessionOrders":

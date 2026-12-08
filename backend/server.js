@@ -184,6 +184,18 @@ const Booking = require('./models/Booking');
 const {
   listBookingsForOwner
 } = require('./services/bookingArchiveService');
+const {
+  requireAuth,
+  requireAdmin,
+  requireStaffOrAdmin,
+} = require('./middleware/adminAuth');
+const {
+  assertCancellationEligible,
+  getCancellationEligibility,
+} = require('./services/bookingCancellationPolicy');
+const {
+  createTicketQrToken,
+} = require('./services/ticketQrToken');
 const SeatReservation = require('./models/SeatReservation');
 const PaymentIntent = require('./models/PaymentIntent');
 const User = require('./models/User');
@@ -1087,6 +1099,13 @@ const bookingsWithPoster = bookings.map((booking) => ({
     booking.poster ||
     posterMap.get(booking.movieTitle) ||
     '',
+  ticketQr:
+    !booking.archived &&
+    booking.status === 'confirmed' &&
+    booking.paymentStatus === 'paid' &&
+    !booking.checkedInAt
+      ? createTicketQrToken(booking._id)
+      : null,
 }));
 
 return res.json({
@@ -2029,6 +2048,8 @@ concessions: verifiedConcessions,
  // ====================== CANCEL BOOKING & REFUND POINTS API ======================
 
 async function cancelBookingHandler(req, res) {
+  const cancellationAction = req.cancellationAction || 'request';
+  const isApproval = cancellationAction === 'approve';
   const authorization = req.headers.authorization || '';
 
   if (!authorization.startsWith('Bearer ')) {
@@ -2093,6 +2114,7 @@ async function cancelBookingHandler(req, res) {
 
   try {
     let cancelledBooking = null;
+    let requestedBooking = null;
 
     await session.withTransaction(async () => {
       const booking = await Booking.findOne(bookingFilter)
@@ -2104,70 +2126,127 @@ async function cancelBookingHandler(req, res) {
         throw error;
       }
 
-      if (String(booking.userId || '') !== String(decoded.userId)) {
+      const isAuthorizedApprover = isApproval &&
+        req.authUser &&
+        ['staff', 'admin'].includes(req.authUser.role);
+
+      if (
+        !isAuthorizedApprover &&
+        String(booking.userId || '') !== String(decoded.userId)
+      ) {
         const error = new Error('Bạn không có quyền hủy vé này.');
         error.statusCode = 403;
         throw error;
       }
 
-      if (booking.status !== 'confirmed') {
+      if (booking.checkedInAt) {
+        const error = new Error('Vé đã check-in, không thể hủy.');
+        error.statusCode = 409;
+        throw error;
+      }
+
+      if (!isApproval) {
+        if (booking.status !== 'confirmed') {
+          const error = new Error(
+            'Vé không còn ở trạng thái có thể gửi yêu cầu hủy.'
+          );
+          error.statusCode = 409;
+          throw error;
+        }
+
+        assertCancellationEligible(booking);
+
+        requestedBooking = await Booking.findOneAndUpdate(
+          {
+            _id: booking._id,
+            userId: decoded.userId,
+            status: 'confirmed',
+          },
+          {
+            $set: {
+              status: 'cancellation_requested',
+              cancellationRequestedAt: new Date(),
+              cancellationReviewedAt: null,
+              cancellationReviewedBy: null,
+              cancellationDecision: 'pending',
+              cancellationReviewNote: '',
+              refundStatus: 'Yêu cầu hủy đang chờ Nhân viên duyệt',
+            },
+          },
+          {
+            new: true,
+            runValidators: true,
+            session,
+          }
+        );
+
+        if (!requestedBooking) {
+          const error = new Error(
+            'Trạng thái vé đã thay đổi. Vui lòng tải lại.'
+          );
+          error.statusCode = 409;
+          throw error;
+        }
+
+        return;
+      }
+
+      if (!isAuthorizedApprover) {
+        const error = new Error('Bạn không có quyền duyệt yêu cầu hủy vé.');
+        error.statusCode = 403;
+        throw error;
+      }
+
+      if (booking.status !== 'cancellation_requested') {
         const error = new Error(
-          'Vé không còn ở trạng thái có thể hủy.'
+          'Vé không còn yêu cầu hủy đang chờ xử lý.'
         );
         error.statusCode = 409;
         throw error;
       }
 
-      // Kiểm tra thời hạn hủy trước giờ chiếu hơn 30 phút.
-      const rawDate = String(booking.date || '').trim();
-      const rawTime = String(booking.time || '').trim();
-
-      let isoDate = rawDate;
-
-      if (/^\d{2}\.\d{2}\.\d{4}$/.test(rawDate)) {
-        const [day, month, year] = rawDate.split('.');
-        isoDate = `${year}-${month}-${day}`;
+      const eligibility = getCancellationEligibility(booking);
+      if (eligibility.statusCode === 422) {
+        assertCancellationEligible(booking);
       }
 
-      if (
-        !/^\d{4}-\d{2}-\d{2}$/.test(isoDate) ||
-        !/^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime)
-      ) {
-        const error = new Error('Ngày hoặc giờ chiếu không hợp lệ.');
-        error.statusCode = 422;
+      if (!eligibility.eligible && !req.allowCancellationException) {
+        assertCancellationEligible(booking);
+      }
+
+      const reviewNote = String(req.body?.reason || '').trim();
+      if (reviewNote.length > 300) {
+        const error = new Error('Lý do duyệt không được vượt quá 300 ký tự.');
+        error.statusCode = 400;
         throw error;
       }
 
-      const showtime = new Date(`${isoDate}T${rawTime}:00+07:00`);
-
-      if (
-        Number.isNaN(showtime.getTime()) ||
-        showtime.toISOString().slice(0, 10) === ''
-      ) {
-        const error = new Error('Không xác định được thời gian chiếu.');
-        error.statusCode = 422;
-        throw error;
-      }
-
-      if (showtime.getTime() - Date.now() <= 30 * 60 * 1000) {
+      if (!eligibility.eligible && reviewNote.length < 5) {
         const error = new Error(
-          'Chỉ được hủy vé trước giờ chiếu hơn 30 phút.'
+          'Admin cần nhập lý do khi duyệt ngoại lệ quá thời hạn.'
         );
-        error.statusCode = 409;
+        error.statusCode = 400;
         throw error;
       }
 
-      // Chỉ chuyển trạng thái nếu booking vẫn confirmed.
+      // Chỉ hoàn tất yêu cầu vẫn đang chờ duyệt.
       cancelledBooking = await Booking.findOneAndUpdate(
         {
           _id: booking._id,
-          userId: decoded.userId,
-          status: 'confirmed',
+          status: 'cancellation_requested',
         },
         {
           $set: {
             status: 'cancelled',
-            refundStatus: 'Đã hủy và hoàn trả điểm',
+            cancellationDecision: 'approved',
+            cancellationReviewedAt: new Date(),
+            cancellationReviewedBy: req.authUser._id,
+            cancellationReviewNote: reviewNote ||
+              'Duyệt theo chính sách hủy vé hiện hành.',
+            refundStatus: booking.paymentStatus === 'paid' &&
+                Number(booking.totalPrice) > 0
+              ? 'Chờ Admin xử lý hoàn tiền vé'
+              : 'Không phát sinh tiền vé cần hoàn',
           },
         },
         {
@@ -2374,6 +2453,14 @@ if (!restoredUserVoucher) {
       writeConcern: { w: 'majority' },
     });
 
+    if (requestedBooking) {
+      return res.json({
+        success: true,
+        message: 'Đã gửi yêu cầu hủy vé. Vui lòng chờ Nhân viên duyệt.',
+        data: requestedBooking,
+      });
+    }
+
     // Chỉ cập nhật sơ đồ ghế trong RAM sau khi commit.
     // MongoDB vẫn là nguồn dữ liệu chính.
     try {
@@ -2391,11 +2478,15 @@ if (!restoredUserVoucher) {
 
     return res.json({
       success: true,
-      message: 'Hủy vé và xử lý hoàn điểm thành công.',
+      message: cancelledBooking.refundStatus === 'Chờ Admin xử lý hoàn tiền vé'
+        ? 'Đã duyệt hủy vé và xử lý điểm/voucher. Tiền vé chờ Admin xử lý riêng.'
+        : 'Đã duyệt hủy vé và xử lý quyền lợi điểm/voucher.',
       data: cancelledBooking,
     });
   } catch (error) {
-    console.error('Cancel transaction failed:', error);
+    if (!error.statusCode || error.statusCode >= 500) {
+      console.error('Cancel transaction failed:', error);
+    }
 
     return res.status(error.statusCode || 500).json({
       success: false,
@@ -2411,6 +2502,27 @@ if (!restoredUserVoucher) {
 app.route('/api/bookings/:id/cancel')
   .post(cancelBookingHandler)
   .patch(cancelBookingHandler);
+
+app.patch(
+  '/api/staff/bookings/:id/cancellation/approve',
+  requireAuth,
+  requireStaffOrAdmin,
+  (req, res) => {
+    req.cancellationAction = 'approve';
+    return cancelBookingHandler(req, res);
+  }
+);
+
+app.patch(
+  '/api/admin/bookings/:id/cancellation/approve',
+  requireAuth,
+  requireAdmin,
+  (req, res) => {
+    req.cancellationAction = 'approve';
+    req.allowCancellationException = true;
+    return cancelBookingHandler(req, res);
+  }
+);
 
 
 // ====================== ERROR HANDLER ======================

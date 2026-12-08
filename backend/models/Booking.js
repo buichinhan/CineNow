@@ -129,9 +129,49 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       default: 'Chưa yêu cầu',
     },
+    cancellationRequestedAt: {
+      type: Date,
+      default: null,
+    },
+    cancellationReviewedAt: {
+      type: Date,
+      default: null,
+    },
+    cancellationReviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    cancellationDecision: {
+      type: String,
+      enum: ['pending', 'approved', 'rejected', null],
+      default: null,
+    },
+    cancellationReviewNote: {
+      type: String,
+      default: '',
+    },
+    checkedInAt: {
+      type: Date,
+      default: null,
+    },
+    checkedInBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    moneyRefundedAt: {
+      type: Date,
+      default: null,
+    },
+    moneyRefundedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     status: {
       type: String,
-      enum: ['confirmed', 'cancelled'],
+      enum: ['confirmed', 'cancellation_requested', 'cancelled'],
       default: 'confirmed',
     },
   },
