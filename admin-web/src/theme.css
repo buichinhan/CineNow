@@ -1,0 +1,418 @@
+:root {
+  color-scheme: dark;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 9px 12px;
+  border: 1px solid #303139;
+  border-radius: 9px;
+  background: #1a1b21;
+  color: #e5e7eb;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.theme-toggle:hover {
+  border-color: #e50914;
+}
+
+.cn-login-page {
+  position: relative;
+}
+
+.cn-login-theme-toggle {
+  position: absolute;
+  top: 20px;
+  right: 22px;
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  background: #f3f5f9;
+  color: #1e293b;
+  --cn-bg: #f3f5f9;
+  --cn-surface: #ffffff;
+  --cn-surface-muted: #f1f4f8;
+  --cn-border: #dce2ea;
+  --cn-text: #1e293b;
+  --cn-muted: #64748b;
+}
+
+html[data-theme="light"] body,
+html[data-theme="light"] .admin-layout,
+html[data-theme="light"] .main-content {
+  background: var(--cn-bg);
+  color: var(--cn-text);
+}
+
+html[data-theme="light"] .sidebar,
+html[data-theme="light"] .topbar {
+  background: var(--cn-surface);
+  border-color: var(--cn-border);
+  color: var(--cn-text);
+}
+
+html[data-theme="light"] .brand small,
+html[data-theme="light"] .nav-caption,
+html[data-theme="light"] .admin-profile small,
+html[data-theme="light"] .topbar p {
+  color: var(--cn-muted);
+}
+
+html[data-theme="light"] .nav-item {
+  color: #475569;
+}
+
+html[data-theme="light"] .nav-item:hover {
+  background: #f1f4f8;
+  color: #172033;
+}
+
+html[data-theme="light"] .nav-item.active {
+  background: #e5091412;
+  color: #d20b16;
+}
+
+html[data-theme="light"] .sidebar-bottom {
+  border-color: var(--cn-border);
+}
+
+html[data-theme="light"] .logout-btn,
+html[data-theme="light"] .search-box,
+html[data-theme="light"] .theme-toggle {
+  border-color: var(--cn-border);
+  background: var(--cn-surface-muted);
+  color: #334155;
+}
+
+html[data-theme="light"] .menu-button {
+  color: #334155;
+}
+
+html[data-theme="light"] .page-content {
+  color: var(--cn-text);
+}
+
+html[data-theme="light"] .page-content :is(
+  [class*="panel"],
+  [class*="card"],
+  [class*="modal"],
+  [class$="-stat"],
+  [class$="-item"],
+  [class$="-summary"],
+  [class$="-empty"]
+) {
+  background-color: var(--cn-surface);
+  border-color: var(--cn-border);
+  color: var(--cn-text);
+}
+
+html[data-theme="light"] .page-content :is(
+  [class*="panel"],
+  [class*="card"],
+  [class$="-stat"]
+):not([class*="status"]) strong {
+  color: #1e293b;
+}
+
+html[data-theme="light"] .page-content :is(h1, h2, h3, h4, h5, h6) {
+  color: #172033;
+}
+
+html[data-theme="light"] .page-content :is(p, small, label, th, td) {
+  color: #526176;
+}
+
+html[data-theme="light"] .page-content table th {
+  background: var(--cn-surface-muted);
+  color: #475569;
+}
+
+html[data-theme="light"] .page-content table td {
+  border-color: var(--cn-border);
+  color: #334155;
+}
+
+html[data-theme="light"] .page-content table tbody tr:hover {
+  background: #f5f7fa;
+}
+
+html[data-theme="light"] .dash-stat-heading span,
+html[data-theme="light"] .dash-panel-heading p,
+html[data-theme="light"] .dash-stat-card p,
+html[data-theme="light"] .dash-chart-column span,
+html[data-theme="light"] .dash-chart-note,
+html[data-theme="light"] .dash-list-content span,
+html[data-theme="light"] .dash-list-content small,
+html[data-theme="light"] .dash-footer {
+  color: #64748b;
+}
+
+html[data-theme="light"] .dash-chart {
+  border-color: var(--cn-border);
+}
+
+html[data-theme="light"] .dash-status.paid {
+  background: #dcfce7;
+  color: #166534;
+}
+
+html[data-theme="light"] .dash-status.cancelled {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+html[data-theme="light"] .dash-status.pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+html[data-theme="light"] .dash-status.refunded {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+html[data-theme="light"] .bk-modal {
+  border-color: var(--cn-border);
+  background: #fff;
+  color: var(--cn-text);
+}
+
+html[data-theme="light"] .bk-modal-header {
+  border-color: var(--cn-border);
+}
+
+html[data-theme="light"] .bk-modal-header h3,
+html[data-theme="light"] .bk-detail-item strong {
+  color: #172033;
+}
+
+html[data-theme="light"] .bk-modal-header p,
+html[data-theme="light"] .bk-detail-item span {
+  color: #64748b;
+}
+
+html[data-theme="light"] .bk-detail-item {
+  border-color: var(--cn-border);
+}
+
+html[data-theme="light"] .bk-total {
+  background: #fff1f2;
+}
+
+html[data-theme="light"] .bk-notice {
+  background: #fffbeb;
+  color: #92400e;
+}
+
+html[data-theme="light"] .bk-cancellation-actions {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
+html[data-theme="light"] .bk-cancellation-actions p {
+  color: #713f12;
+}
+
+html[data-theme="light"] .bk-cancellation-actions textarea {
+  border-color: #cbd5e1;
+  background: #fff;
+  color: #1e293b;
+}
+
+html[data-theme="light"] .bk-status-confirmed,
+html[data-theme="light"] .bk-status-paid {
+  background: #dcfce7;
+  color: #166534;
+}
+
+html[data-theme="light"] .bk-status-cancelled {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+html[data-theme="light"] .bk-status-cancellation_requested,
+html[data-theme="light"] .bk-status-pending {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+html[data-theme="light"] .bk-status-refunded {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+html[data-theme="light"] .bk-status-unknown {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+html[data-theme="light"] .page-content :is(input, select, textarea) {
+  border-color: #cbd5e1;
+  background-color: #fff;
+  color: #1e293b;
+}
+
+html[data-theme="light"] .page-content :is(input, textarea)::placeholder {
+  color: #94a3b8;
+}
+
+html[data-theme="light"] .page-content :is(
+  [class*="search"],
+  [class*="filter"],
+  [class*="field"]
+) {
+  border-color: var(--cn-border);
+  background-color: var(--cn-surface);
+  color: #475569;
+}
+
+html[data-theme="light"] .page-content .dash-hero h2,
+html[data-theme="light"] .page-content .dash-hero p,
+html[data-theme="light"] .page-content .welcome-card h2,
+html[data-theme="light"] .page-content .welcome-card p {
+  color: #fff;
+}
+
+html[data-theme="light"] .page-content .sc-page {
+  color: var(--cn-text);
+}
+
+html[data-theme="light"] .page-content .sc-hero {
+  border-color: #f1c7cb;
+  background: linear-gradient(120deg, #fff1f2, #ffffff 65%);
+  color: var(--cn-text);
+}
+
+html[data-theme="light"] .page-content .sc-hero h2,
+html[data-theme="light"] .page-content .sc-panel-header h2,
+html[data-theme="light"] .page-content .sc-module h3,
+html[data-theme="light"] .page-content .sc-operating-confirm h4 {
+  color: #172033;
+}
+
+html[data-theme="light"] .page-content .sc-hero-content > span {
+  color: #be123c;
+}
+
+html[data-theme="light"] .page-content .sc-hero p,
+html[data-theme="light"] .page-content .sc-heading p,
+html[data-theme="light"] .page-content .sc-module p,
+html[data-theme="light"] .page-content .sc-operating-content p,
+html[data-theme="light"] .page-content .sc-operating-note,
+html[data-theme="light"] .page-content .sc-operating-confirm p,
+html[data-theme="light"] .page-content .sc-operating-confirm small,
+html[data-theme="light"] .page-content .sc-operating-safety {
+  color: #526176;
+}
+
+html[data-theme="light"] .page-content .sc-module,
+html[data-theme="light"] .page-content .sc-panel,
+html[data-theme="light"] .page-content .sc-operating,
+html[data-theme="light"] .page-content .sc-operating-confirm {
+  border-color: var(--cn-border);
+  background: var(--cn-surface);
+  color: var(--cn-text);
+}
+
+html[data-theme="light"] .page-content .sc-panel-header,
+html[data-theme="light"] .page-content .sc-form-footer,
+html[data-theme="light"] .page-content .sc-operating-safety {
+  border-color: var(--cn-border);
+}
+
+html[data-theme="light"] .page-content .sc-button:not(.sc-primary) {
+  border-color: var(--cn-border);
+  background: var(--cn-surface-muted);
+  color: #334155;
+}
+
+html[data-theme="light"] .page-content .sc-form-grid label,
+html[data-theme="light"] .page-content .sc-operating-confirm label {
+  color: #334155;
+}
+
+html[data-theme="light"] .page-content .sc-form-grid input,
+html[data-theme="light"] .page-content .sc-form-grid textarea,
+html[data-theme="light"] .page-content .sc-operating-confirm textarea {
+  border-color: #cbd5e1;
+  background: #fff;
+  color: #1e293b;
+  color-scheme: light;
+}
+
+html[data-theme="light"] .page-content .sc-operating-open h3 {
+  color: #15803d;
+}
+
+html[data-theme="light"] .page-content .sc-operating-closed h3 {
+  color: #b91c1c;
+}
+
+html[data-theme="light"] .page-content .sc-operating-safety {
+  border-top-color: var(--cn-border);
+}
+
+html[data-theme="light"] .page-content .sc-switch:focus-visible {
+  outline-color: #334155;
+}
+
+html[data-theme="light"] .cn-login-page {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(229, 9, 20, 0.08), transparent 55%),
+    #f3f5f9;
+  color: #1e293b;
+}
+
+html[data-theme="light"] .cn-login-card {
+  border-color: #dce2ea;
+  background: #fff;
+  box-shadow: 0 24px 80px rgba(15, 23, 42, 0.12);
+}
+
+html[data-theme="light"] .cn-login-brand h1,
+html[data-theme="light"] .cn-login-heading h2 {
+  color: #172033;
+}
+
+html[data-theme="light"] .cn-login-brand p,
+html[data-theme="light"] .cn-login-heading p,
+html[data-theme="light"] .cn-login-footer {
+  color: #64748b;
+}
+
+html[data-theme="light"] .cn-login-card form > label {
+  color: #334155;
+}
+
+html[data-theme="light"] .cn-login-input {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+}
+
+html[data-theme="light"] .cn-login-input input {
+  color: #1e293b;
+}
+
+@media (max-width: 520px) {
+  .theme-toggle {
+    min-width: 40px;
+    padding: 9px;
+  }
+
+  .theme-toggle span {
+    display: none;
+  }
+
+  .cn-login-theme-toggle {
+    top: 12px;
+    right: 12px;
+  }
+}

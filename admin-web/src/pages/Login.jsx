@@ -8,9 +8,11 @@ import {
   EyeOff,
   LoaderCircle,
   ShieldCheck,
+  Moon,
+  Sun,
 } from "lucide-react";
 
-export default function Login({ onLogin }) {
+export default function Login({ onLogin, theme, onToggleTheme }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -35,6 +37,18 @@ export default function Login({ onLogin }) {
 
   return (
     <div className="cn-login-page">
+      <button
+        className="theme-toggle cn-login-theme-toggle"
+        type="button"
+        onClick={onToggleTheme}
+        aria-label={`Chuyển sang giao diện ${theme === "dark" ? "sáng" : "tối"}`}
+        title={`Chuyển sang giao diện ${theme === "dark" ? "sáng" : "tối"}`}
+        aria-pressed={theme === "light"}
+      >
+        {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
+        <span>{theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}</span>
+      </button>
+
       <div className="cn-login-card">
         <div className="cn-login-brand">
           <div className="cn-login-logo">

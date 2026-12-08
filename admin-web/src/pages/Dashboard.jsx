@@ -4,9 +4,6 @@ import {
   Wallet,
   Ticket,
   Film,
-  Building2,
-  CalendarDays,
-  Users,
   RefreshCw,
   TrendingUp,
   Clock,
@@ -14,6 +11,7 @@ import {
   CreditCard,
   ArrowRight,
   AlertCircle,
+  ShoppingBag,
 } from "lucide-react";
 
 import { getDashboardStats } from "../services/api";
@@ -79,8 +77,8 @@ function RevenueChart({ data = [] }) {
     <section className="dash-panel">
       <div className="dash-panel-heading">
         <div>
-          <h3>Doanh thu 7 ngày gần nhất</h3>
-          <p>Chỉ tính vé đã thanh toán và chưa hủy</p>
+          <h3>Tiền thu trong 7 ngày gần nhất</h3>
+          <p>Vé và bắp nước đã thanh toán</p>
         </div>
         <TrendingUp size={21} />
       </div>
@@ -90,6 +88,8 @@ function RevenueChart({ data = [] }) {
       <div className="dash-chart" role="img" aria-label="Biểu đồ doanh thu 7 ngày">
         {data.map((item) => {
           const revenue = Number(item.revenue) || 0;
+          const ticketRevenue = Number(item.ticketRevenue) || 0;
+          const concessionRevenue = Number(item.concessionRevenue) || 0;
           const height =
             revenue === 0 ? 3 : Math.max(8, (revenue / maxRevenue) * 100);
 
@@ -99,7 +99,7 @@ function RevenueChart({ data = [] }) {
                 <div
                   className="dash-chart-bar"
                   style={{ height: `${height}%` }}
-                  title={`${formatDate(item.date)}: ${money(revenue)}`}
+                  title={`${formatDate(item.date)} — Vé: ${money(ticketRevenue)} — Bắp nước: ${money(concessionRevenue)} — Tổng thu: ${money(revenue)}`}
                 />
               </div>
 
@@ -110,7 +110,7 @@ function RevenueChart({ data = [] }) {
       </div>
 
       <p className="dash-chart-note">
-        Doanh thu được nhóm theo ngày tạo đơn, múi giờ Việt Nam.
+        Nhóm theo thời điểm thanh toán thành công, múi giờ Việt Nam; chưa trừ các khoản hoàn tiền.
       </p>
     </section>
   );
@@ -159,40 +159,40 @@ export default function Dashboard({ onNavigate }) {
 
   const stats = [
     {
-      title: "Tổng doanh thu",
+      title: "Doanh thu thuần",
       value: money(overview.totalRevenue),
       icon: Wallet,
-      detail: "Vé đã thanh toán, chưa hủy",
+      detail: "Vé + bắp nước − hoàn tiền đã xử lý",
+    },
+    {
+      title: "Doanh thu vé thuần",
+      value: money(overview.ticketRevenue),
+      icon: Ticket,
+      detail: `Đã thu ${money(overview.ticketPaymentsReceived)} · đã hoàn ${money(overview.refundedAmount)}`,
+    },
+    {
+      title: "Doanh thu bắp nước",
+      value: money(overview.concessionRevenue),
+      icon: ShoppingBag,
+      detail: "Đơn bắp nước đã thanh toán",
+    },
+    {
+      title: "Đã hoàn tiền",
+      value: money(overview.refundedAmount),
+      icon: RefreshCw,
+      detail: "Khoản hoàn đã được Admin xác nhận",
+    },
+    {
+      title: "Chờ hoàn tiền",
+      value: money(overview.pendingRefundAmount),
+      icon: Clock,
+      detail: "Vé đã hủy, tiền chưa hoàn",
     },
     {
       title: "Vé đã bán",
       value: number(overview.ticketsSold),
       icon: Ticket,
-      detail: "Số đơn hợp lệ",
-    },
-    {
-      title: "Tổng số phim",
-      value: number(overview.totalMovies),
-      icon: Film,
-      detail: "Phim trong hệ thống",
-    },
-    {
-      title: "Tổng số rạp",
-      value: number(overview.totalCinemas),
-      icon: Building2,
-      detail: "Rạp trong hệ thống",
-    },
-    {
-      title: "Suất chiếu",
-      value: number(overview.totalShowtimes),
-      icon: CalendarDays,
-      detail: "Tất cả suất chiếu",
-    },
-    {
-      title: "Khách hàng",
-      value: number(overview.totalCustomers),
-      icon: Users,
-      detail: "Tài khoản khách hàng",
+      detail: "Đơn vé đã thanh toán, còn hiệu lực",
     },
     {
       title: "Vé đã hủy",
@@ -201,10 +201,10 @@ export default function Dashboard({ onNavigate }) {
       detail: "Đơn đặt vé đã hủy",
     },
     {
-      title: "Chờ thanh toán",
+      title: "Đơn chờ thanh toán",
       value: number(overview.pendingPayments),
       icon: CreditCard,
-      detail: "Đơn chưa thanh toán",
+      detail: `${number(overview.pendingTicketPayments)} vé · ${number(overview.pendingConcessionPayments)} bắp nước`,
     },
   ];
 

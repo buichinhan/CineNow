@@ -1550,6 +1550,9 @@ if (!Number.isSafeInteger(subtotal)) {
 
     // Tích điểm: 1 điểm cho mỗi 10.000 VNĐ thanh toán thực tế
     const pointsEarned = Math.floor(finalTotalPrice / 10000);
+    const paymentConfirmedAt = paymentPolicy.mode === 'ZERO_AMOUNT'
+      ? new Date()
+      : null;
 
     const bookingCode = `CN-${Math.floor(100000 + Math.random() * 900000)}`;
 
@@ -1627,6 +1630,7 @@ concessions: verifiedConcessions,
       totalPrice: finalTotalPrice,
       paymentMethod: paymentMethod || 'CinePay / Thẻ ngân hàng / Ví điện tử',
       paymentStatus: 'paid',
+      paidAt: paymentConfirmedAt,
       refundStatus: 'Chưa yêu cầu',
       status: 'confirmed',
       createdAt: new Date().toISOString(),

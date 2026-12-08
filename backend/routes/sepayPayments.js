@@ -381,13 +381,17 @@ router.post('/webhook', async (req, res) => {
       }
 
       // Keep existing booking persistence and financial logic.
-      await persistBookingData(intent.bookingData, session);
+      const paidAt = new Date();
+      await persistBookingData({
+        ...intent.bookingData,
+        paidAt,
+      }, session);
 
       intent.status = 'paid';
       intent.sepayTransactionId = transfer.transactionId;
-      intent.paidAt = new Date();
+      intent.paidAt = paidAt;
       intent.receivedAmount = transfer.amount;
-      intent.receivedAt = new Date();
+      intent.receivedAt = paidAt;
 
       await intent.save({ session });
 

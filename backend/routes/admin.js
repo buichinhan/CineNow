@@ -8,6 +8,8 @@ const {
 } = require("../middleware/adminAuth");
 
 const Booking = require("../models/Booking");
+const ConcessionOrder = require("../models/ConcessionOrder");
+const { summarizeRevenue } = require("../services/revenueSummary");
 
 const {
     findBookingForInternalUse
@@ -83,7 +85,7 @@ router.get("/dashboard/stats", async (req, res) => {
     const currentTime = getVNTime(now);
 
     const validBooking = {
-      status: "confirmed",
+      status: { $in: ["confirmed", "cancellation_requested"] },
       paymentStatus: "paid",
     };
 
@@ -104,8 +106,11 @@ router.get("/dashboard/stats", async (req, res) => {
       totalBookings,
       cancelledBookings,
       pendingPayments,
-      revenueResult,
-      dailyRevenue,
+      pendingConcessionPayments,
+      bookingStatsResult,
+      dailyTicketRevenue,
+      concessionRevenueResult,
+      dailyConcessionRevenue,
       recentBookings,
       upcomingShowtimes,
     ] = await Promise.all([
@@ -130,41 +135,97 @@ router.get("/dashboard/stats", async (req, res) => {
         paymentStatus: "pending",
       }),
 
-      // Doanh thu va so ghe da ban.
+      ConcessionOrder.countDocuments({
+        paymentStatus: "PENDING",
+      }),
+
+      // Separate collected payments, completed refunds, and valid ticket sales.
       Booking.aggregate([
         {
-          $match: validBooking,
-        },
-        {
-          $group: {
-            _id: null,
-            totalRevenue: {
-              $sum: {
-                $ifNull: ["$totalPrice", 0],
-              },
-            },
-            ticketsSold: {
-              $sum: {
-                $size: {
-                  $ifNull: ["$seats", []],
+          $facet: {
+            financials: [
+              {
+                $match: {
+                  paymentStatus: { $in: ["paid", "refunded"] },
                 },
               },
-            },
-            paidBookings: {
-              $sum: 1,
-            },
+              {
+                $group: {
+                  _id: null,
+                  ticketPaymentsReceived: {
+                    $sum: {
+                      $cond: [
+                        { $eq: ["$paymentStatus", "paid"] },
+                        { $ifNull: ["$totalPrice", 0] },
+                        0,
+                      ],
+                    },
+                  },
+                  refundedAmount: {
+                    $sum: {
+                      $cond: [
+                        { $eq: ["$paymentStatus", "refunded"] },
+                        { $ifNull: ["$totalPrice", 0] },
+                        0,
+                      ],
+                    },
+                  },
+                  pendingRefundAmount: {
+                    $sum: {
+                      $cond: [
+                        {
+                          $and: [
+                            { $eq: ["$status", "cancelled"] },
+                            { $eq: ["$paymentStatus", "paid"] },
+                            {
+                              $eq: [
+                                "$refundStatus",
+                                "Chờ Admin xử lý hoàn tiền vé",
+                              ],
+                            },
+                          ],
+                        },
+                        { $ifNull: ["$totalPrice", 0] },
+                        0,
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+            validSales: [
+              { $match: validBooking },
+              {
+                $group: {
+                  _id: null,
+                  ticketsSold: {
+                    $sum: {
+                      $size: {
+                        $ifNull: ["$seats", []],
+                      },
+                    },
+                  },
+                  paidBookings: { $sum: 1 },
+                },
+              },
+            ],
           },
         },
       ]),
 
-      // Doanh thu theo ngay.
+      // Payment dates fall back to createdAt for older bookings.
       Booking.aggregate([
         {
+          $match: { paymentStatus: "paid" },
+        },
+        {
+          $addFields: {
+            paymentDate: { $ifNull: ["$paidAt", "$createdAt"] },
+          },
+        },
+        {
           $match: {
-            ...validBooking,
-            createdAt: {
-              $gte: chartStart,
-            },
+            paymentDate: { $gte: chartStart, $lte: now },
           },
         },
         {
@@ -172,20 +233,13 @@ router.get("/dashboard/stats", async (req, res) => {
             _id: {
               $dateToString: {
                 format: "%Y-%m-%d",
-                date: "$createdAt",
+                date: "$paymentDate",
                 timezone: VN_TIMEZONE,
               },
             },
-            revenue: {
+            ticketRevenue: {
               $sum: {
                 $ifNull: ["$totalPrice", 0],
-              },
-            },
-            tickets: {
-              $sum: {
-                $size: {
-                  $ifNull: ["$seats", []],
-                },
               },
             },
           },
@@ -195,6 +249,43 @@ router.get("/dashboard/stats", async (req, res) => {
             _id: 1,
           },
         },
+      ]),
+
+      ConcessionOrder.aggregate([
+        { $match: { paymentStatus: "PAID" } },
+        {
+          $group: {
+            _id: null,
+            concessionRevenue: { $sum: "$totalAmount" },
+          },
+        },
+      ]),
+
+      ConcessionOrder.aggregate([
+        { $match: { paymentStatus: "PAID" } },
+        {
+          $addFields: {
+            paymentDate: { $ifNull: ["$paidAt", "$createdAt"] },
+          },
+        },
+        {
+          $match: {
+            paymentDate: { $gte: chartStart, $lte: now },
+          },
+        },
+        {
+          $group: {
+            _id: {
+              $dateToString: {
+                format: "%Y-%m-%d",
+                date: "$paymentDate",
+                timezone: VN_TIMEZONE,
+              },
+            },
+            concessionRevenue: { $sum: "$totalAmount" },
+          },
+        },
+        { $sort: { _id: 1 } },
       ]),
 
       // 5 don dat ve gan nhat.
@@ -238,8 +329,14 @@ router.get("/dashboard/stats", async (req, res) => {
 
     // ==================== REVENUE CHART ====================
 
-    const revenueMap = new Map(
-      dailyRevenue.map((item) => [
+    const ticketRevenueMap = new Map(
+      dailyTicketRevenue.map((item) => [
+        item._id,
+        item,
+      ])
+    );
+    const concessionRevenueMap = new Map(
+      dailyConcessionRevenue.map((item) => [
         item._id,
         item,
       ])
@@ -251,18 +348,32 @@ router.get("/dashboard/stats", async (req, res) => {
       const day = new Date(
         todayStartUTC.getTime() - i * 86400000
       );
-
       const date = getVNDate(day);
-      const item = revenueMap.get(date);
+      const ticketItem = ticketRevenueMap.get(date);
+      const concessionItem = concessionRevenueMap.get(date);
+      const ticketRevenue = ticketItem?.ticketRevenue || 0;
+      const concessionRevenue = concessionItem?.concessionRevenue || 0;
 
       revenueChart.push({
         date,
-        revenue: item?.revenue || 0,
-        tickets: item?.tickets || 0,
+        revenue: ticketRevenue + concessionRevenue,
+        ticketRevenue,
+        concessionRevenue,
       });
     }
 
-    const revenue = revenueResult[0] || {};
+    const bookingStats = bookingStatsResult[0] || {};
+    const bookingFinancials = bookingStats.financials[0] || {};
+    const validSales = bookingStats.validSales[0] || {};
+    const concessionRevenue =
+      concessionRevenueResult[0]?.concessionRevenue || 0;
+    const revenue = summarizeRevenue({
+      ticketPaymentsReceived:
+        bookingFinancials.ticketPaymentsReceived || 0,
+      refundedAmount: bookingFinancials.refundedAmount || 0,
+      pendingRefundAmount: bookingFinancials.pendingRefundAmount || 0,
+      concessionRevenue,
+    });
 
     // ==================== RESPONSE ====================
 
@@ -270,12 +381,19 @@ router.get("/dashboard/stats", async (req, res) => {
       success: true,
       data: {
         overview: {
-          totalRevenue: revenue.totalRevenue || 0,
+          totalRevenue: revenue.totalRevenue,
+          ticketRevenue: revenue.ticketRevenue,
+          ticketPaymentsReceived: revenue.ticketPaymentsReceived,
+          concessionRevenue: revenue.concessionRevenue,
+          refundedAmount: revenue.refundedAmount,
+          pendingRefundAmount: revenue.pendingRefundAmount,
           totalBookings,
-          ticketsSold: revenue.ticketsSold || 0,
-          paidBookings: revenue.paidBookings || 0,
+          ticketsSold: validSales.ticketsSold || 0,
+          paidBookings: validSales.paidBookings || 0,
           cancelledBookings,
-          pendingPayments,
+          pendingPayments: pendingPayments + pendingConcessionPayments,
+          pendingTicketPayments: pendingPayments,
+          pendingConcessionPayments,
           totalMovies,
           totalCinemas,
           totalShowtimes,
