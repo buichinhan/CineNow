@@ -31,6 +31,42 @@ function getCatalog(req) {
   return req.app.locals.memoryStore?.concessions || INITIAL_CONCESSIONS;
 }
 
+function getShowtimeTimestamp(date, time) {
+  if (
+    typeof date !== "string" ||
+    typeof time !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)
+  ) {
+    return null;
+  }
+
+  const timestamp = Date.parse(`${date}T${time}:00+07:00`);
+  if (!Number.isFinite(timestamp)) {
+    return null;
+  }
+
+  const [year, month, day] = date.split("-").map(Number);
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() + 1 !== month ||
+    calendar.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return timestamp;
+}
+
+function canCheckInAtShowtime(booking, now = Date.now()) {
+  const showtimeTimestamp = getShowtimeTimestamp(booking.date, booking.time);
+  const earliestCheckInTimestamp = showtimeTimestamp === null
+    ? null
+    : showtimeTimestamp - 5 * 60 * 1000;
+  return earliestCheckInTimestamp !== null && now >= earliestCheckInTimestamp;
+}
+
 router.get("/me", (req, res) => {
   const user = req.authUser;
   return res.json({
@@ -99,7 +135,8 @@ router.post("/tickets/scan", async (req, res) => {
         checkInEligible:
           booking.status === "confirmed" &&
           booking.paymentStatus === "paid" &&
-          !booking.checkedInAt,
+          !booking.checkedInAt &&
+          canCheckInAtShowtime(booking),
       },
     });
   } catch (error) {
@@ -124,6 +161,25 @@ router.patch("/bookings/:id/check-in", async (req, res) => {
   }
 
   try {
+    const current = await Booking.findById(req.params.id)
+      .select("status paymentStatus checkedInAt date time")
+      .lean();
+
+    if (!current) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy vé.",
+      });
+    }
+
+    if (!canCheckInAtShowtime(current)) {
+      return res.status(409).json({
+        success: false,
+        code: "CHECK_IN_BEFORE_SHOWTIME",
+        message: "Chỉ được check-in từ 5 phút trước giờ chiếu.",
+      });
+    }
+
     const booking = await Booking.findOneAndUpdate(
       {
         _id: req.params.id,
