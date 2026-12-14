@@ -60,10 +60,13 @@ async function request(endpoint, options = {}, token) {
     .catch(() => null);
 
   if (!response.ok) {
-    throw new Error(
+    const error = new Error(
       result?.message ||
         `Yêu cầu thất bại (${response.status})`
     );
+    error.status = response.status;
+    error.code = result?.code;
+    throw error;
   }
 
   return result;
@@ -1140,11 +1143,17 @@ export async function updatePrimaryRoomStatus(
   } catch (error) {
     if (error.name === "AbortError") {
       throw new Error(
-        "Yêu cầu quá thời gian. Hãy đóng hộp thoại và làm mới danh sách trước khi thử lại."
+        "Yêu cầu quá thời gian. Hãy đóng hộp thoại và làm mới danh sách trước khi thử lại.",
+        { cause: error }
       );
     }
 
-    throw error;
+    const requestError = new Error(error.message, {
+      cause: error,
+    });
+    requestError.status = error.status;
+    requestError.code = error.code;
+    throw requestError;
 
   } finally {
     clearTimeout(timeout);

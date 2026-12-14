@@ -13,6 +13,7 @@ import {
   Armchair,
   CreditCard,
   UserRound,
+  ScanLine,
 } from "lucide-react";
 
 import {
@@ -524,6 +525,31 @@ export default function Bookings() {
 
                   <DetailItem label="Ngày" value={detail.date} />
                   <DetailItem label="Giờ" value={detail.time} />
+
+                  <h4>
+                    <ScanLine size={17} />
+                    Check-in
+                  </h4>
+                  <DetailItem
+                    label="Trạng thái"
+                    value={detail.checkedInAt ? "Đã check-in" : "Chưa check-in"}
+                  />
+                  {detail.checkedInAt && (
+                    <>
+                      <DetailItem
+                        label="Thời gian check-in"
+                        value={dateTime(detail.checkedInAt)}
+                      />
+                      <DetailItem
+                        label="Nhân viên check-in"
+                        value={
+                          detail.checkedInBy?.fullName ||
+                          detail.checkedInBy?.email ||
+                          "Không có dữ liệu"
+                        }
+                      />
+                    </>
+                  )}
 
                   <h4>
                     <Armchair size={17} />

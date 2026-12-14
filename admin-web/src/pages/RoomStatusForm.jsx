@@ -83,6 +83,14 @@ export default function RoomStatusForm({
     room.seats.availableCapacity > 0 &&
     room.capacityMismatch === false;
 
+  const roomStatusWritesEnabled =
+    import.meta.env.DEV &&
+    import.meta.env.VITE_SINGLE_CINEMA_ROOM_STATUS_WRITES === "true" &&
+    import.meta.env.VITE_API_URL === "http://127.0.0.1:3001";
+
+  const roomStatusWriteReason =
+    "Quyền ngừng hoặc bảo trì phòng chưa được mở trong môi trường này. Hệ thống đang khóa thao tác để tránh ảnh hưởng lịch chiếu; cần hoàn tất xác minh dữ liệu và bật quyền ghi trạng thái phòng.";
+
   function getDisabledReason(value) {
     if (value === room.status) {
       return "Đây là trạng thái hiện tại.";
@@ -92,15 +100,8 @@ export default function RoomStatusForm({
       return "Phòng chưa có sơ đồ ghế hợp lệ.";
     }
 
-    if (
-      value !== "ACTIVE" &&
-      !(
-        import.meta.env.DEV &&
-        import.meta.env.VITE_SINGLE_CINEMA_ROOM_STATUS_WRITES === "true" &&
-        import.meta.env.VITE_API_URL === "http://127.0.0.1:3001"
-      )
-    ) {
-      return "Chuc nang chua duoc mo tren moi truong nay.";
+    if (value !== "ACTIVE" && !roomStatusWritesEnabled) {
+      return roomStatusWriteReason;
     }
 
     return "";
@@ -144,7 +145,7 @@ export default function RoomStatusForm({
         err.message || "Không thể cập nhật trạng thái phòng."
       );
 
-      setRequiresReload(true);
+      setRequiresReload(err.code === "ROOM_UPDATE_CONFLICT");
       return;
 
     } finally {
@@ -254,6 +255,13 @@ export default function RoomStatusForm({
               );
             })}
           </div>
+
+          {!roomStatusWritesEnabled && (
+            <div className="cr-form-note" role="note">
+              <strong>Vì sao không thể ngừng/bảo trì phòng?</strong>
+              <span>{roomStatusWriteReason}</span>
+            </div>
+          )}
 
           {reopening && (
             <section style={{

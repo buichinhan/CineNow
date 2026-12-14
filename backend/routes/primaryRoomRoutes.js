@@ -810,7 +810,7 @@ function assertRoomHasNoActiveHolds(room, cinema, readOnly = false) {
         roomError(
             409,
             "ROOM_HAS_ACTIVE_HOLDS",
-            "Phong dang co khach hang giu ghe."
+            "Phòng đang có khách giữ ghế. Hãy chờ lượt giữ hết hạn rồi thử lại."
         );
     }
 }
@@ -859,7 +859,7 @@ async function assertRoomHasNoPendingPayments(
         roomError(
             409,
             "ROOM_HAS_PENDING_PAYMENTS",
-            "Phong con giao dich thanh toan chua xu ly xong."
+            "Phòng còn giao dịch thanh toán chưa xử lý xong. Hãy xử lý các giao dịch trước khi ngừng phòng."
         );
     }
 }
@@ -905,11 +905,24 @@ async function assertRoomHasNoBookingDependencies(
         roomError(
             409,
             "ROOM_HAS_BOOKINGS",
-            "Phong con ve chua duoc doi soat."
+            "Phòng còn vé chưa được đối soát. Hãy xử lý các vé liên quan trước khi ngừng phòng."
         );
     }
 
+    const normalizeName = value =>
+        String(value || "").trim().toLowerCase();
+    const screeningPrefixes = [room.name, room.code]
+        .filter(Boolean)
+        .map(roomName =>
+            new RegExp(
+                `^${escapeRoomRegex(
+                    `${normalizeName(cinema.name)}__${normalizeName(roomName)}__`
+                )}`
+            )
+        );
+
     const reservation = await SeatReservation.exists({
+        screeningKey: { $in: screeningPrefixes },
         expiresAt: { $gt: new Date() }
     })
         .session(session)
@@ -919,7 +932,7 @@ async function assertRoomHasNoBookingDependencies(
         roomError(
             409,
             "ACTIVE_RESERVATIONS_EXIST",
-            "He thong con giao dich giu ghe dang xu ly."
+            "Phòng đang có lượt giữ ghế đang xử lý. Hãy chờ lượt giữ hết hạn rồi thử lại."
         );
     }
 }
@@ -953,7 +966,7 @@ async function assertNoUnresolvedShowtimes(cinema, session) {
         roomError(
             409,
             "UNRESOLVED_SHOWTIME_IDENTITY",
-            "Rap con suat chieu cu chua xac dinh phong."
+            "Rạp còn suất chiếu cũ chưa xác định phòng. Cần đối soát lịch chiếu trước."
         );
     }
 }
@@ -1072,7 +1085,7 @@ router.patch(
                 roomError(
                     409,
                     "ROOM_STATUS_WRITE_LOCKED",
-                    "Chưa đồng bộ cơ chế quản lý suất chiếu. Tạm thời không thể đóng phòng."
+                    "Quyền ngừng hoặc bảo trì phòng chưa được mở trong môi trường này. Cần hoàn tất xác minh dữ liệu và bật quyền ghi trạng thái phòng."
                 );
             }
 

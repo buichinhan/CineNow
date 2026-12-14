@@ -578,11 +578,18 @@ router.get("/bookings/:id", async (req, res) => {
             ...result.booking,
             archived: result.archived
           },
-          {
-            path: "userId",
-            select: "fullName email phone",
-            options: { lean: true }
-          }
+          [
+            {
+              path: "userId",
+              select: "fullName email phone",
+              options: { lean: true }
+            },
+            {
+              path: "checkedInBy",
+              select: "fullName email",
+              options: { lean: true }
+            }
+          ]
         )
       : null;
 
