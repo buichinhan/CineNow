@@ -65,8 +65,16 @@ const scanBooking = {
   status: "confirmed",
   checkedInAt: null,
 };
-setShowtime(scanBooking, 60 * 60 * 1000);
-const bookings = [booking, expiredRequest, scanBooking];
+setShowtime(scanBooking, -10 * 60 * 1000);
+const earlyCheckInBooking = {
+  ...booking,
+  _id: new mongoose.Types.ObjectId("672000000000000000000096"),
+  bookingCode: "CN-EARLY-CHECKIN-TEST",
+  status: "confirmed",
+  checkedInAt: null,
+};
+setShowtime(earlyCheckInBooking, 60 * 60 * 1000);
+const bookings = [booking, expiredRequest, scanBooking, earlyCheckInBooking];
 const accounts = new Map([
   [String(userId), { _id: userId, role: "customer" }],
   [String(staffId), { _id: staffId, role: "staff" }],
@@ -236,6 +244,30 @@ async function run() {
       body: JSON.stringify({ ticketQr: `${qrToken}x` }),
     });
     assert.equal(invalidQr.status, 400);
+
+    const earlyQrToken = createTicketQrToken(earlyCheckInBooking._id);
+    const earlyScanResponse = await fetch(scanUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${tokenFor(staffId)}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ ticketQr: earlyQrToken }),
+    });
+    const earlyScanResult = await earlyScanResponse.json();
+    assert.equal(earlyScanResponse.status, 200);
+    assert.equal(earlyScanResult.data.checkInEligible, false);
+
+    const earlyCheckInResponse = await fetch(
+      `http://127.0.0.1:${server.address().port}` +
+        `/api/staff/bookings/${earlyCheckInBooking._id}/check-in`,
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${tokenFor(staffId)}` },
+      }
+    );
+    assert.equal(earlyCheckInResponse.status, 409);
+    assert.equal(earlyCheckInBooking.checkedInAt, null);
 
     const customerScan = await fetch(scanUrl, {
       method: "POST",

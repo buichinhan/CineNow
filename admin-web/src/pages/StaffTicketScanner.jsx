@@ -223,7 +223,7 @@ export default function StaffTicketScanner() {
               </button>
             ) : (
               <div className="ts-blocked">
-                Vé không thể check-in. Kiểm tra trạng thái hủy và thanh toán.
+                Vé không thể check-in. Kiểm tra trạng thái hủy, thanh toán và giờ chiếu.
               </div>
             )}
           </div>
