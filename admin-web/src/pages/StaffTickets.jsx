@@ -27,6 +27,7 @@ const paymentLabels = {
   pending: "Chờ thanh toán",
   paid: "Đã thanh toán",
   refunded: "Đã hoàn tiền",
+  refunded_to_points: "Đã quy đổi thành điểm",
 };
 
 const money = (value) =>

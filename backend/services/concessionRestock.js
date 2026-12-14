@@ -53,7 +53,9 @@ async function confirmRestock(connection, bookingIdValue, meta) {
             v.ensure(
                 booking &&
                 booking.status === "cancelled" &&
-                ["paid", "refunded"].includes(booking.paymentStatus),
+                ["paid", "refunded", "refunded_to_points"].includes(
+                    booking.paymentStatus
+                ),
                 "CANCELLED_PAID_BOOKING_REQUIRED",
                 409
             );

@@ -2901,8 +2901,8 @@ async function cancelBookingHandler(req, res) {
               'Duyệt theo chính sách hủy vé hiện hành.',
             refundStatus: booking.paymentStatus === 'paid' &&
                 Number(booking.totalPrice) > 0
-              ? 'Chờ Admin xử lý hoàn tiền vé'
-              : 'Không phát sinh tiền vé cần hoàn',
+              ? 'Chờ Admin quy đổi tiền hoàn thành điểm'
+              : 'Không phát sinh tiền vé cần quy đổi',
           },
         },
         {
@@ -3134,8 +3134,8 @@ if (!restoredUserVoucher) {
 
     return res.json({
       success: true,
-      message: cancelledBooking.refundStatus === 'Chờ Admin xử lý hoàn tiền vé'
-        ? 'Đã duyệt hủy vé và xử lý điểm/voucher. Tiền vé chờ Admin xử lý riêng.'
+      message: cancelledBooking.refundStatus === 'Chờ Admin quy đổi tiền hoàn thành điểm'
+        ? 'Đã duyệt hủy vé và xử lý điểm/voucher. Tiền vé chờ Admin quy đổi thành điểm.'
         : 'Đã duyệt hủy vé và xử lý quyền lợi điểm/voucher.',
       data: cancelledBooking,
     });

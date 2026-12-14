@@ -180,13 +180,19 @@ export default function Dashboard({ onNavigate }) {
       title: "Đã hoàn tiền",
       value: money(overview.refundedAmount),
       icon: RefreshCw,
-      detail: "Khoản hoàn đã được Admin xác nhận",
+      detail: "Khoản tiền đã chuyển lại cho khách",
     },
     {
-      title: "Chờ hoàn tiền",
+      title: "Đã quy đổi thành điểm",
+      value: money(overview.pointsConvertedAmount),
+      icon: RefreshCw,
+      detail: "Giá trị điểm khách có thể dùng để đặt vé",
+    },
+    {
+      title: "Chờ quy đổi thành điểm",
       value: money(overview.pendingRefundAmount),
       icon: Clock,
-      detail: "Vé đã hủy, tiền chưa hoàn",
+      detail: "Vé đã hủy, quyền lợi chưa được quy đổi",
     },
     {
       title: "Vé đã bán",

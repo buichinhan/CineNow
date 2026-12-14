@@ -52,6 +52,7 @@ const paymentStatus = {
   paid: "Đã thanh toán",
   pending: "Chờ thanh toán",
   refunded: "Đã hoàn tiền",
+  refunded_to_points: "Đã quy đổi thành điểm",
 };
 
 function StatusBadge({ value, type }) {
@@ -206,7 +207,7 @@ export default function Bookings() {
 
   const confirmRefund = async () => {
     if (!detail || actionLoading) return;
-    if (!window.confirm("Bạn đã thực hiện hoàn tiền thực tế cho khách chưa?")) {
+    if (!window.confirm("Quy đổi số tiền hoàn thành điểm cho khách?")) {
       return;
     }
 
@@ -217,7 +218,7 @@ export default function Bookings() {
       const result = await confirmAdminBookingRefund(detail._id);
       refresh();
       await openDetail(detail._id);
-      setActionNotice(result.message || "Đã ghi nhận hoàn tiền.");
+      setActionNotice(result.message || "Đã quy đổi tiền hoàn thành điểm.");
     } catch (actionFailure) {
       setActionError(actionFailure.message || "Không thể ghi nhận hoàn tiền.");
     } finally {
@@ -303,6 +304,7 @@ export default function Bookings() {
             <option value="paid">Đã thanh toán</option>
             <option value="pending">Chờ thanh toán</option>
             <option value="refunded">Đã hoàn tiền</option>
+            <option value="refunded_to_points">Đã quy đổi thành điểm</option>
           </select>
         </div>
 
@@ -630,20 +632,27 @@ export default function Bookings() {
                   )}
                   {detail.status === "cancelled" &&
                     detail.paymentStatus === "paid" &&
-                    detail.refundStatus === "Chờ Admin xử lý hoàn tiền vé" && (
+                    detail.refundStatus === "Chờ Admin quy đổi tiền hoàn thành điểm" && (
                       <div className="bk-cancellation-actions">
                         <p>
-                          Chỉ xác nhận sau khi đã hoàn tiền thực tế cho khách.
+                          Số tiền hoàn sẽ được quy đổi thành điểm theo tỷ lệ
+                          1 điểm = 1.000đ để khách dùng cho lần đặt vé tiếp theo.
                         </p>
                         <button
                           type="button"
                           disabled={actionLoading}
                           onClick={confirmRefund}
                         >
-                          {actionLoading ? "Đang xử lý..." : "Xác nhận đã hoàn tiền"}
+                          {actionLoading ? "Đang xử lý..." : "Quy đổi tiền hoàn thành điểm"}
                         </button>
                       </div>
                     )}
+                  {detail.refundPointsAwarded > 0 && (
+                    <DetailItem
+                      label="Điểm quy đổi từ tiền hoàn"
+                      value={`${detail.refundPointsAwarded} điểm`}
+                    />
+                  )}
                 </>
               ) : null}
             </div>

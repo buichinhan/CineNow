@@ -122,7 +122,7 @@ const bookingSchema = new mongoose.Schema(
     },
     paymentStatus: {
       type: String,
-      enum: ['pending', 'paid', 'refunded'],
+      enum: ['pending', 'paid', 'refunded', 'refunded_to_points'],
       default: 'paid',
     },
     paidAt: {
@@ -169,6 +169,20 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
     moneyRefundedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    refundPointsAwarded: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    refundPointsAwardedAt: {
+      type: Date,
+      default: null,
+    },
+    refundPointsAwardedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,

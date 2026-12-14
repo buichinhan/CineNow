@@ -10,6 +10,7 @@ process.env.MONGODB_ATLAS_URI = process.env.MONGODB_URI;
 
 const Booking = require("./models/Booking");
 const User = require("./models/User");
+const PointTransaction = require("./models/PointTransaction");
 const SeatReservation = require("./models/SeatReservation");
 const {
   createTicketQrToken,
@@ -75,8 +76,14 @@ const earlyCheckInBooking = {
 };
 setShowtime(earlyCheckInBooking, 60 * 60 * 1000);
 const bookings = [booking, expiredRequest, scanBooking, earlyCheckInBooking];
+const pointTransactions = [];
 const accounts = new Map([
-  [String(userId), { _id: userId, role: "customer" }],
+  [String(userId), {
+    _id: userId,
+    role: "customer",
+    loyaltyPoints: 25,
+    loyaltyPointsDebt: 0,
+  }],
   [String(staffId), { _id: staffId, role: "staff" }],
   [String(adminId), { _id: adminId, role: "admin" }],
 ]);
@@ -91,13 +98,19 @@ function queryResult(value) {
 }
 
 function findBooking(filter) {
-  return bookings.find((candidate) =>
-    filter.$or?.some((condition) =>
+  return bookings.find((candidate) => {
+    const directMatches = Object.entries(filter)
+      .filter(([key]) => key !== "$or")
+      .every(([key, value]) =>
+        String(candidate[key]) === String(value)
+      );
+    const orMatches = !filter.$or || filter.$or.some((condition) =>
       Object.entries(condition).some(([key, value]) =>
         String(candidate[key]) === String(value)
       )
-    )
-  ) || null;
+    );
+    return directMatches && orMatches;
+  }) || null;
 }
 
 mongoose.connection.readyState = 1;
@@ -110,6 +123,19 @@ User.collection.findOne = async ({ _id }) => {
   return account
     ? { ...account, isLocked: false, tokenVersion: 0 }
     : null;
+};
+User.findById = (id) => queryResult(accounts.get(String(id)) || null);
+User.findOneAndUpdate = (filter, update) => {
+  const account = accounts.get(String(filter._id));
+  const matches = account &&
+    String(account.loyaltyPoints) === String(filter.loyaltyPoints) &&
+    String(account.loyaltyPointsDebt) === String(filter.loyaltyPointsDebt);
+  if (matches && update.$set) Object.assign(account, update.$set);
+  return queryResult(matches ? account : null);
+};
+PointTransaction.create = async (transactions) => {
+  pointTransactions.push(...transactions);
+  return transactions;
 };
 Booking.findOne = (filter) => queryResult(findBooking(filter));
 Booking.findById = (id) => queryResult(
@@ -187,7 +213,10 @@ async function run() {
     assert.equal(staffApproval.status, 200);
     assert.equal(booking.status, "cancelled");
     assert.equal(booking.cancellationReviewedBy, staffId);
-    assert.equal(booking.refundStatus, "Chờ Admin xử lý hoàn tiền vé");
+    assert.equal(
+      booking.refundStatus,
+      "Chờ Admin quy đổi tiền hoàn thành điểm"
+    );
 
     const staffException = await fetch(
       `http://127.0.0.1:${server.address().port}` +
@@ -215,6 +244,7 @@ async function run() {
     assert.equal(adminException.status, 200);
     assert.equal(expiredRequest.status, "cancelled");
 
+    const pointsBeforeConversion = accounts.get(String(userId)).loyaltyPoints;
     const refundConfirmation = await fetch(
       `http://127.0.0.1:${server.address().port}` +
         `/api/admin/bookings/${bookingId}/refund`,
@@ -223,8 +253,35 @@ async function run() {
         headers: { Authorization: `Bearer ${tokenFor(adminId)}` },
       }
     );
+    const refundResult = await refundConfirmation.json();
     assert.equal(refundConfirmation.status, 200);
-    assert.equal(booking.paymentStatus, "refunded");
+    assert.equal(booking.paymentStatus, "refunded_to_points");
+    assert.equal(booking.refundPointsAwarded, 120);
+    assert.equal(
+      accounts.get(String(userId)).loyaltyPoints,
+      pointsBeforeConversion + 120
+    );
+    assert.equal(refundResult.data.refundStatus, "Đã quy đổi tiền hoàn thành điểm");
+    assert.equal(
+      pointTransactions.filter(
+        (transaction) => String(transaction.bookingId) === String(bookingId)
+      ).length,
+      1
+    );
+
+    const duplicateRefund = await fetch(
+      `http://127.0.0.1:${server.address().port}` +
+        `/api/admin/bookings/${bookingId}/refund`,
+      {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${tokenFor(adminId)}` },
+      }
+    );
+    assert.equal(duplicateRefund.status, 409);
+    assert.equal(
+      accounts.get(String(userId)).loyaltyPoints,
+      pointsBeforeConversion + 120
+    );
 
     const scanUrl =
       `http://127.0.0.1:${server.address().port}/api/staff/tickets/scan`;

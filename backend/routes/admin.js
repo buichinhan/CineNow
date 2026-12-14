@@ -19,6 +19,12 @@ const Cinema = require("../models/Cinema");
 const Showtime = require("../models/Showtime");
 const User = require("../models/User");
 const Voucher = require("../models/Voucher");
+const PointTransaction = require("../models/PointTransaction");
+const POINT_EXCHANGE_RATE = 1000;
+const PENDING_POINTS_CONVERSION =
+  "Chờ Admin quy đổi tiền hoàn thành điểm";
+const COMPLETED_POINTS_CONVERSION =
+  "Đã quy đổi tiền hoàn thành điểm";
 // ==================== HELPERS ====================
 
 const VN_TIMEZONE = "Asia/Ho_Chi_Minh";
@@ -139,14 +145,16 @@ router.get("/dashboard/stats", async (req, res) => {
         paymentStatus: "PENDING",
       }),
 
-      // Separate collected payments, completed refunds, and valid ticket sales.
+      // Separate cash refunds, points conversions, and valid ticket sales.
       Booking.aggregate([
         {
           $facet: {
             financials: [
               {
                 $match: {
-                  paymentStatus: { $in: ["paid", "refunded"] },
+                  paymentStatus: {
+                    $in: ["paid", "refunded", "refunded_to_points"],
+                  },
                 },
               },
               {
@@ -155,7 +163,12 @@ router.get("/dashboard/stats", async (req, res) => {
                   ticketPaymentsReceived: {
                     $sum: {
                       $cond: [
-                        { $eq: ["$paymentStatus", "paid"] },
+                        {
+                          $in: [
+                            "$paymentStatus",
+                            ["paid", "refunded_to_points"],
+                          ],
+                        },
                         { $ifNull: ["$totalPrice", 0] },
                         0,
                       ],
@@ -180,9 +193,23 @@ router.get("/dashboard/stats", async (req, res) => {
                             {
                               $eq: [
                                 "$refundStatus",
-                                "Chờ Admin xử lý hoàn tiền vé",
+                                PENDING_POINTS_CONVERSION,
                               ],
                             },
+                          ],
+                        },
+                        { $ifNull: ["$totalPrice", 0] },
+                        0,
+                      ],
+                    },
+                  },
+                  pointsConvertedAmount: {
+                    $sum: {
+                      $cond: [
+                        {
+                          $eq: [
+                            "$paymentStatus",
+                            "refunded_to_points",
                           ],
                         },
                         { $ifNull: ["$totalPrice", 0] },
@@ -372,6 +399,8 @@ router.get("/dashboard/stats", async (req, res) => {
         bookingFinancials.ticketPaymentsReceived || 0,
       refundedAmount: bookingFinancials.refundedAmount || 0,
       pendingRefundAmount: bookingFinancials.pendingRefundAmount || 0,
+      pointsConvertedAmount:
+        bookingFinancials.pointsConvertedAmount || 0,
       concessionRevenue,
     });
 
@@ -465,7 +494,9 @@ router.get("/bookings", async (req, res) => {
     }
 
     if (
-      ["pending", "paid", "refunded"].includes(paymentStatus)
+      ["pending", "paid", "refunded", "refunded_to_points"].includes(
+        paymentStatus
+      )
     ) {
       filter.paymentStatus = paymentStatus;
     }
@@ -591,43 +622,166 @@ router.patch("/bookings/:id/refund", async (req, res) => {
     });
   }
 
+  let session;
   try {
-    const booking = await Booking.findOneAndUpdate(
-      {
+    session = await mongoose.startSession();
+    let updatedBooking;
+    await session.withTransaction(async () => {
+      const filter = {
         _id: req.params.id,
         status: "cancelled",
         paymentStatus: "paid",
-        refundStatus: "Chờ Admin xử lý hoàn tiền vé",
-      },
-      {
-        $set: {
-          paymentStatus: "refunded",
-          refundStatus: "Admin đã xác nhận hoàn tiền vé",
-          moneyRefundedAt: new Date(),
-          moneyRefundedBy: req.authUser._id,
-        },
-      },
-      { new: true, runValidators: true }
-    ).lean();
+        refundStatus: PENDING_POINTS_CONVERSION,
+      };
+      const currentBooking = await Booking.findOne(filter)
+        .session(session)
+        .lean();
 
-    if (!booking) {
-      return res.status(409).json({
-        success: false,
-        message: "Vé chưa hủy, chưa thanh toán hoặc đã được hoàn tiền.",
-      });
-    }
+      if (!currentBooking) {
+        const error = new Error(
+          "Vé chưa hủy, chưa thanh toán hoặc đã được quy đổi."
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+
+      const refundAmount = Number(currentBooking.totalPrice);
+      if (!Number.isSafeInteger(refundAmount) || refundAmount <= 0) {
+        const error = new Error("Số tiền cần quy đổi không hợp lệ.");
+        error.statusCode = 422;
+        throw error;
+      }
+
+      const pointsToAward = Math.floor(
+        refundAmount / POINT_EXCHANGE_RATE
+      );
+      if (pointsToAward <= 0) {
+        const error = new Error(
+          "Số tiền hoàn không đủ để quy đổi thành điểm."
+        );
+        error.statusCode = 422;
+        throw error;
+      }
+
+      const user = await User.findById(currentBooking.userId)
+        .session(session);
+      if (!user) {
+        const error = new Error(
+          "Không tìm thấy tài khoản để cộng điểm hoàn."
+        );
+        error.statusCode = 404;
+        throw error;
+      }
+
+      const balanceBefore = Number(user.loyaltyPoints ?? 0);
+      const debtBefore = Number(user.loyaltyPointsDebt ?? 0);
+      if (
+        !Number.isSafeInteger(balanceBefore) ||
+        !Number.isSafeInteger(debtBefore) ||
+        balanceBefore < 0 ||
+        debtBefore < 0
+      ) {
+        const error = new Error("Số dư điểm của tài khoản không hợp lệ.");
+        error.statusCode = 422;
+        throw error;
+      }
+
+      const debtPaid = Math.min(pointsToAward, debtBefore);
+      const pointsAdded = pointsToAward - debtPaid;
+      const balanceAfter = balanceBefore + pointsAdded;
+      const debtAfter = debtBefore - debtPaid;
+      if (
+        !Number.isSafeInteger(balanceAfter) ||
+        !Number.isSafeInteger(debtAfter)
+      ) {
+        const error = new Error("Kết quả quy đổi điểm vượt giới hạn an toàn.");
+        error.statusCode = 422;
+        throw error;
+      }
+
+      const updatedUser = await User.findOneAndUpdate(
+        {
+          _id: currentBooking.userId,
+          loyaltyPoints: user.loyaltyPoints,
+          loyaltyPointsDebt: user.loyaltyPointsDebt,
+        },
+        {
+          $set: {
+            loyaltyPoints: balanceAfter,
+            loyaltyPointsDebt: debtAfter,
+          },
+        },
+        { new: true, runValidators: true, session }
+      );
+      if (!updatedUser) {
+        const error = new Error(
+          "Số dư điểm đã thay đổi. Vui lòng thử lại."
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+
+      await PointTransaction.create(
+        [{
+          userId: currentBooking.userId,
+          bookingId: currentBooking._id,
+          bookingCode: currentBooking.bookingCode,
+          type: "REFUND",
+          points: pointsAdded,
+          balanceAfter,
+          description:
+            `Quy đổi ${refundAmount}đ tiền hoàn thành ${pointsToAward} điểm ` +
+            `cho vé ${currentBooking.bookingCode}. ` +
+            `Bù nợ ${debtPaid} điểm.`,
+        }],
+        { session }
+      );
+
+      updatedBooking = await Booking.findOneAndUpdate(
+        filter,
+        {
+          $set: {
+            paymentStatus: "refunded_to_points",
+            refundStatus: COMPLETED_POINTS_CONVERSION,
+            refundPointsAwarded: pointsToAward,
+            refundPointsAwardedAt: new Date(),
+            refundPointsAwardedBy: req.authUser._id,
+          },
+        },
+        { new: true, runValidators: true, session }
+      ).lean();
+
+      if (!updatedBooking) {
+        const error = new Error(
+          "Trạng thái vé đã thay đổi. Vui lòng tải lại."
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+    });
 
     return res.json({
       success: true,
-      message: "Đã ghi nhận Admin hoàn tiền vé.",
-      data: booking,
+      message:
+        `Đã quy đổi ${updatedBooking.totalPrice}đ thành ` +
+        `${updatedBooking.refundPointsAwarded} điểm.`,
+      data: updatedBooking,
     });
   } catch (error) {
-    console.error("Admin booking refund confirmation error:", error);
-    return res.status(500).json({
+    if (!error.statusCode || error.statusCode >= 500) {
+      console.error("Admin booking refund conversion error:", error);
+    }
+
+    return res.status(error.statusCode || 500).json({
       success: false,
-      message: "Không thể ghi nhận hoàn tiền vé.",
+      message: error.statusCode && error.statusCode < 500
+        ? error.message
+        : "Không thể quy đổi tiền hoàn thành điểm.",
     });
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
   }
 });
 // =====================================================

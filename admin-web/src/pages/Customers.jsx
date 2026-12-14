@@ -109,7 +109,8 @@ function Status({ value }) {
     cancelled: "Đã hủy",
     paid: "Đã thanh toán",
     pending: "Chờ thanh toán",
-    refunded: "Đã hoàn tiền"
+    refunded: "Đã hoàn tiền",
+    refunded_to_points: "Đã quy đổi thành điểm"
   };
 
   const status = Object.hasOwn(labels, value)
