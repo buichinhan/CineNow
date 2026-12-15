@@ -816,6 +816,11 @@ app.use('/api/cinemas', cinemaRoutes);
 app.use('/api/ticket-pricing', require('./routes/ticketPricingRoutes'));
 app.use('/api/admin/staff', require('./routes/adminStaff'));
 app.use('/api/staff', require('./routes/staff'));
+const bannerRoutes = require('./routes/bannerRoutes');
+
+app.use('/api/banners', bannerRoutes.publicRouter);
+app.use('/api/admin/banners', bannerRoutes.adminRouter);
+
 app.use('/api/admin', adminRoutes);
 
 // ====================== VOUCHER & LOYALTY ROUTES ======================

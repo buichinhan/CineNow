@@ -67,7 +67,7 @@ export default function MovieDetailModal({
           {/* BANNER / POSTER HEADER */}
           <View style={styles.bannerContainer}>
             <Image
-              source={{ uri: movie.bannerUrl || movie.posterUrl }}
+              source={(movie.bannerUrl?.trim() || movie.posterUrl?.trim()) ? { uri: movie.bannerUrl?.trim() || movie.posterUrl?.trim() } : undefined}
               style={styles.bannerImage}
               resizeMode="cover"
             />
@@ -75,7 +75,7 @@ export default function MovieDetailModal({
 
             {/* POSTER NỔI */}
             <View style={styles.floatingPosterContainer}>
-              <Image source={{ uri: movie.posterUrl }} style={styles.floatingPoster} />
+              <Image source={typeof movie.posterUrl === 'string' && movie.posterUrl.trim() ? { uri: movie.posterUrl.trim() } : undefined} style={styles.floatingPoster} />
               <View style={[styles.ageBadge, { backgroundColor: ageBgColor }]}>
                 <Text style={styles.ageBadgeText}>{movie.ageRating || 'P'}</Text>
               </View>

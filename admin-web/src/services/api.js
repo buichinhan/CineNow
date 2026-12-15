@@ -1256,3 +1256,112 @@ export async function savePrimaryRoomSeats(id, seats, version) {
 
   return result;
 }
+
+// ==================== BANNER MANAGEMENT ====================
+
+function validateBannerId(id) {
+  if (
+    typeof id !== "string" ||
+    !/^[a-f0-9]{24}$/i.test(id)
+  ) {
+    throw new Error("ID banner không hợp lệ.");
+  }
+}
+
+function validateBannerResponse(result) {
+  if (
+    result?.success !== true ||
+    !result.data ||
+    typeof result.data._id !== "string"
+  ) {
+    throw new Error("Phản hồi banner không hợp lệ.");
+  }
+
+  return result.data;
+}
+
+export async function getAdminBanners({ signal } = {}) {
+  const result = await request(
+    "/api/admin/banners",
+    {
+      signal,
+      cache: "no-store"
+    }
+  );
+
+  if (
+    result?.success !== true ||
+    !Array.isArray(result.data)
+  ) {
+    throw new Error("Không thể tải danh sách banner.");
+  }
+
+  return result.data;
+}
+
+export async function createAdminBanner(data) {
+  const result = await request(
+    "/api/admin/banners",
+    {
+      method: "POST",
+      body: JSON.stringify(data)
+    }
+  );
+
+  return validateBannerResponse(result);
+}
+
+export async function updateAdminBanner(id, data) {
+  validateBannerId(id);
+
+  const result = await request(
+    `/api/admin/banners/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(data)
+    }
+  );
+
+  return validateBannerResponse(result);
+}
+
+export async function updateAdminBannerStatus(id, isActive) {
+  validateBannerId(id);
+
+  if (typeof isActive !== "boolean") {
+    throw new Error("Trạng thái banner không hợp lệ.");
+  }
+
+  const result = await request(
+    `/api/admin/banners/${encodeURIComponent(id)}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ isActive })
+    }
+  );
+
+  const banner = validateBannerResponse(result);
+
+  if (banner._id !== id || banner.isActive !== isActive) {
+    throw new Error("Chưa xác nhận được trạng thái banner.");
+  }
+
+  return banner;
+}
+
+export async function deleteAdminBanner(id) {
+  validateBannerId(id);
+
+  const result = await request(
+    `/api/admin/banners/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE"
+    }
+  );
+
+  if (result?.success !== true) {
+    throw new Error("Không thể xác nhận việc xóa banner.");
+  }
+
+  return result;
+}

@@ -191,7 +191,7 @@ export default function QuickBookingModal({ visible, movie, onClose, onSelectSho
           {/* HEADER MODAL */}
           <View style={styles.header}>
             <View style={styles.movieHeaderRow}>
-              <Image source={{ uri: movie.posterUrl }} style={styles.miniPoster} />
+              <Image source={typeof movie.posterUrl === 'string' && movie.posterUrl.trim() ? { uri: movie.posterUrl.trim() } : undefined} style={styles.miniPoster} />
               <View style={styles.movieHeaderInfo}>
                 <Text style={styles.sheetTitle}>ĐẶT VÉ NHANH</Text>
                 <Text style={styles.movieTitle} numberOfLines={1}>

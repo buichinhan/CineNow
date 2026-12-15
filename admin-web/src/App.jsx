@@ -35,6 +35,8 @@ import Showtimes from "./pages/Showtimes";
 import Login from "./pages/Login";
 import Bookings from "./pages/Bookings";
 import Vouchers from "./pages/Vouchers";
+import Banners from "./pages/Banners";
+import { Image as BannerIcon } from "lucide-react";
 import Customers from "./pages/Customers";
 import ConcessionOrders from "./pages/ConcessionOrders";
 import StaffAccounts from "./pages/StaffAccounts";
@@ -99,6 +101,11 @@ const menuItems = [
     id: "vouchers",
     name: "Quản lý Voucher",
     icon: TicketPercent,
+  },
+  {
+    id: "banners",
+    name: "Quản lý banner",
+    icon: BannerIcon,
   },
   {
     id: "concessionOrders",
@@ -296,6 +303,9 @@ function App() {
         );
       case "vouchers":
         return <Vouchers />;
+      case "banners":
+        return webUser.role === "admin" ? <Banners /> : null;
+
       case "concessionOrders":
         return <ConcessionOrders userRole={webUser.role} />;
       case "staff":

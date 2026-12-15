@@ -700,3 +700,46 @@ export async function fetchPrimaryCinema({ signal } = {}) {
     }
   }
 }
+
+
+/**
+ * Lay danh sach banner khuyen mai tu Admin.
+ */
+export async function fetchPromotionBanners() {
+  const response = await fetch(`${API_BASE_URL}/banners`, {
+    headers: {
+      'Content-Type': 'application/json',
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error('Khong the tai banner khuyen mai.');
+  }
+
+  const json = await response.json();
+
+  if (!json.success || !Array.isArray(json.data)) {
+    throw new Error('Du lieu banner khong hop le.');
+  }
+
+  const now = Date.now();
+
+  return json.data.filter(item => {
+    if (item.isActive !== true) return false;
+
+    const start = item.startDate
+      ? new Date(item.startDate).getTime()
+      : 0;
+
+    const end = item.endDate
+      ? new Date(item.endDate).getTime()
+      : Infinity;
+
+    return (
+      Number.isFinite(start) &&
+      !Number.isNaN(end) &&
+      start <= now &&
+      now < end
+    );
+  });
+}

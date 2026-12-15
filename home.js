@@ -13,6 +13,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { fetchHomeData } from './api';
+import PromotionBanner from './components/PromotionBanner';
 import { CinemaHomeCard } from './components/CinemaInformation';
 
 export default function HomeScreen({
@@ -21,6 +22,8 @@ export default function HomeScreen({
   onQuickBooking,
   onLogout,
   onOpenCinema,
+  onOpenVouchers,
+  onBrowseMovies,
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [cinemaRefreshKey, setCinemaRefreshKey] = useState(0);
@@ -355,46 +358,6 @@ export default function HomeScreen({
               </View>
             )}
 
-            {/* Section: Phim đang chiếu */}
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Phim đang chiếu</Text>
-              <TouchableOpacity activeOpacity={0.7}>
-                <Text style={styles.viewAllText}>Xem tất cả</Text>
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.movieCardsRow}
-            >
-              {filteredNowShowing.map((movie) => (
-                <TouchableOpacity
-                  key={movie._id || movie.slug || movie.id}
-                  style={styles.movieCard}
-                  activeOpacity={0.85}
-                  onPress={() => onSelectMovie(movie)}
-                >
-                  <View style={styles.posterContainer}>
-                    <Image
-                      source={{ uri: movie.posterUrl }}
-                      style={styles.moviePoster}
-                      resizeMode="cover"
-                    />
-                    <View style={styles.ratingBadge}>
-                      <Text style={styles.ratingText}>⭐ {movie.rating}</Text>
-                    </View>
-                  </View>
-
-                  <Text style={styles.movieCardTitle} numberOfLines={1}>
-                    {movie.title}
-                  </Text>
-                  <Text style={styles.movieCardSubtitle} numberOfLines={1}>
-                    {movie.genre?.split('•')[0]?.trim()} • {movie.duration}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
 
 
             {/* Top 5 phim bán chạy trong 7 ngày */}
@@ -463,6 +426,48 @@ export default function HomeScreen({
               </View>
             )}
 
+            {/* Section: Phim đang chiếu */}
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Phim đang chiếu</Text>
+              <TouchableOpacity activeOpacity={0.7}>
+                <Text style={styles.viewAllText}>Xem tất cả</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.movieCardsRow}
+            >
+              {filteredNowShowing.map((movie) => (
+                <TouchableOpacity
+                  key={movie._id || movie.slug || movie.id}
+                  style={styles.movieCard}
+                  activeOpacity={0.85}
+                  onPress={() => onSelectMovie(movie)}
+                >
+                  <View style={styles.posterContainer}>
+                    <Image
+                      source={typeof movie.posterUrl === 'string' && movie.posterUrl.trim() ? { uri: movie.posterUrl.trim() } : undefined}
+                      style={styles.moviePoster}
+                      resizeMode="cover"
+                    />
+                    <View style={styles.ratingBadge}>
+                      <Text style={styles.ratingText}>⭐ {movie.rating}</Text>
+                    </View>
+                  </View>
+
+                  <Text style={styles.movieCardTitle} numberOfLines={1}>
+                    {movie.title}
+                  </Text>
+                  <Text style={styles.movieCardSubtitle} numberOfLines={1}>
+                    {movie.genre?.split('•')[0]?.trim()} • {movie.duration}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+
             {/* Section: Phim sắp chiếu */}
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Phim sắp chiếu</Text>
@@ -477,7 +482,7 @@ export default function HomeScreen({
                 style={styles.upcomingCard}
               >
                 <Image
-                  source={{ uri: movie.posterUrl }}
+                  source={typeof movie.posterUrl === 'string' && movie.posterUrl.trim() ? { uri: movie.posterUrl.trim() } : undefined}
                   style={styles.upcomingPoster}
                   resizeMode="cover"
                 />
@@ -500,6 +505,15 @@ export default function HomeScreen({
 
 
 
+            {/* Section: Promotional banners */}
+            {!searchQuery.trim() && (
+              <PromotionBanner
+                onOpenVouchers={onOpenVouchers}
+                onSelectMovie={onSelectMovie}
+                refreshKey={cinemaRefreshKey}
+                onBrowseMovies={onBrowseMovies}
+              />
+            )}
             <CinemaHomeCard
               onOpen={onOpenCinema}
               refreshKey={cinemaRefreshKey}

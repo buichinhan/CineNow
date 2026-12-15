@@ -64,7 +64,6 @@ import {
   TouchableOpacity,
   StatusBar,
   Alert,
-  SafeAreaView,
   ScrollView,
 } from 'react-native';
 
@@ -84,7 +83,20 @@ import BookingCheckoutDemoScreen from './screens/BookingCheckoutDemoScreen';
 
 import { API_BASE_URL } from './apiConfig';
 
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+} from 'react-native-safe-area-context';
+
 export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AppContent />
+    </SafeAreaProvider>
+  );
+}
+
+function AppContent() {
   const [currentScreen, setCurrentScreen] = useState('splash');
   const [activeTab, setActiveTab] = useState('home');
   const [user, setUser] = useState(null);
@@ -363,6 +375,8 @@ export default function App() {
         <View style={styles.contentArea}>
           {activeTab === 'home' && (
             <HomeScreen
+              onOpenVouchers={() => setActiveTab('vouchers')}
+              onBrowseMovies={() => setActiveTab('movies')}
               user={user}
               onSelectMovie={(movie) => {
                 setSelectedMovie(movie);
