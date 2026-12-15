@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { fetchMovieDetail } from './api';
 import MovieReviewsSection from './components/MovieReviewsSection';
+import TrailerPlayer, { getYouTubeId } from './components/TrailerPlayer';
 
 export default function MovieDetailScreen({
   movie: initialMovie,
@@ -24,6 +25,7 @@ export default function MovieDetailScreen({
   const [loading, setLoading] = useState(!initialMovie);
   const [isFavorite, setIsFavorite] = useState(false);
   const [reviewSummary, setReviewSummary] = useState(null);
+  const [trailerVideoId, setTrailerVideoId] = useState(null);
 
   useEffect(() => {
     const id = initialMovie?._id || initialMovie?.slug || initialMovie?.id || movieId;
@@ -108,7 +110,19 @@ export default function MovieDetailScreen({
           <TouchableOpacity
             style={styles.playButton}
             activeOpacity={0.8}
-            onPress={() => Alert.alert('Trailer', `Phát trailer ${currentMovie.title}`)}
+            onPress={() => {
+              const id = getYouTubeId(currentMovie.trailerUrl);
+
+              if (!id) {
+                Alert.alert(
+                  'Trailer',
+                  'Trailer phim chưa được cập nhật hoặc đường dẫn không hợp lệ.'
+                );
+                return;
+              }
+
+              setTrailerVideoId(id);
+            }}
           >
             <View style={styles.playCircle}>
               <Text style={styles.playTriangle}>▶</Text>
@@ -118,7 +132,9 @@ export default function MovieDetailScreen({
           {/* Trailer Duration Badge */}
           <View style={styles.trailerBadge}>
             <Text style={styles.trailerText}>
-              XEM TRAILER - {currentMovie.trailerTime || '02:14'}
+              {getYouTubeId(currentMovie.trailerUrl)
+                ? 'XEM TRAILER'
+                : 'TRAILER CHƯA CẬP NHẬT'}
             </Text>
           </View>
         </View>
@@ -225,6 +241,15 @@ export default function MovieDetailScreen({
 
         <View style={{ height: 110 }} />
       </ScrollView>
+
+      {trailerVideoId && (
+        <TrailerPlayer
+          key={trailerVideoId}
+          videoId={trailerVideoId}
+          title={currentMovie.title}
+          onClose={() => setTrailerVideoId(null)}
+        />
+      )}
 
       {/* Fixed Bottom Booking Button */}
       <View style={styles.bottomBar}>
