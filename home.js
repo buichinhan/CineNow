@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -67,7 +67,96 @@ export default function HomeScreen({
   };
 
 
-  const featuredMovie = homeData.featuredMovie || homeData.nowShowing?.[0];
+  const bannerRef = useRef(null);
+  const bannerIndexRef = useRef(0);
+  const draggingRef = useRef(false);
+
+  const [bannerIndex, setBannerIndex] = useState(0);
+  const [bannerWidth, setBannerWidth] = useState(0);
+
+  // Lay 5 phim dang chieu moi nhat
+  const featuredMovies = useMemo(() => {
+    return [...(homeData.nowShowing || [])]
+      .filter((movie) =>
+        ['NOW_SHOWING', 'now_showing'].includes(movie.status)
+      )
+      .sort((a, b) => {
+        const dateA = new Date(a.createdAt || 0).getTime();
+        const dateB = new Date(b.createdAt || 0).getTime();
+
+        return dateB - dateA ||
+          String(b._id).localeCompare(String(a._id));
+      })
+      .slice(0, 5);
+  }, [homeData.nowShowing]);
+
+  // Reset banner khi du lieu thay doi
+  useEffect(() => {
+    bannerIndexRef.current = 0;
+    setBannerIndex(0);
+
+    bannerRef.current?.scrollTo({
+      x: 0,
+      animated: false,
+    });
+  }, [featuredMovies, bannerWidth]);
+
+  // Tu dong chuyen phim sau 3 giay
+  useEffect(() => {
+    if (
+      loading ||
+      featuredMovies.length < 2 ||
+      !bannerWidth
+    ) {
+      return;
+    }
+
+    const timer = setInterval(() => {
+      if (draggingRef.current) return;
+
+      const next =
+        (bannerIndexRef.current + 1) %
+        featuredMovies.length;
+
+      bannerIndexRef.current = next;
+      setBannerIndex(next);
+
+      bannerRef.current?.scrollTo({
+        x: next * bannerWidth,
+        animated: true,
+      });
+    }, 3000);
+
+    return () => clearInterval(timer);
+  }, [featuredMovies, bannerWidth, loading]);
+
+  // Chuyen banner khi nhan vao cham chi bao
+  const selectBanner = (index) => {
+    bannerIndexRef.current = index;
+    setBannerIndex(index);
+
+    bannerRef.current?.scrollTo({
+      x: index * bannerWidth,
+      animated: true,
+    });
+  };
+
+  const updateBannerIndex = (event) => {
+    if (!bannerWidth) return;
+
+    const index = Math.max(
+      0,
+      Math.min(
+        featuredMovies.length - 1,
+        Math.round(
+          event.nativeEvent.contentOffset.x / bannerWidth
+        )
+      )
+    );
+
+    bannerIndexRef.current = index;
+    setBannerIndex(index);
+  };
 
   // Lọc phim theo tìm kiếm
   const filteredNowShowing = (homeData.nowShowing || []).filter((m) =>
@@ -137,14 +226,57 @@ export default function HomeScreen({
         ) : (
           <>
             {/* Featured Hero Banner */}
-            {featuredMovie && (
+            {featuredMovies.length > 0 && (
+              <View
+                style={{ marginBottom: 26 }}
+                onLayout={(event) =>
+                  setBannerWidth(event.nativeEvent.layout.width)
+                }
+              >
+                {bannerWidth > 0 && (
+                  <ScrollView
+                    ref={bannerRef}
+                    horizontal
+                    pagingEnabled
+                    showsHorizontalScrollIndicator={false}
+                    scrollEventThrottle={16}
+                    onScrollBeginDrag={() => {
+                      draggingRef.current = true;
+                    }}
+                    onScrollEndDrag={(event) => {
+                      updateBannerIndex(event);
+                      draggingRef.current = false;
+                    }}
+                    onMomentumScrollBegin={() => {
+                      draggingRef.current = true;
+                    }}
+                    onMomentumScrollEnd={(event) => {
+                      updateBannerIndex(event);
+                      draggingRef.current = false;
+                    }}
+                  >
+                    {featuredMovies.map((featuredMovie) => (
               <TouchableOpacity
-                style={styles.featuredCard}
+                key={featuredMovie._id || featuredMovie.id || featuredMovie.slug}
+                 style={[
+                   styles.featuredCard,
+                   {
+                     width: bannerWidth,
+                     marginBottom: 0,
+                   },
+                 ]}
                 activeOpacity={0.92}
                 onPress={() => onSelectMovie(featuredMovie)}
               >
                 <Image
-                  source={{ uri: featuredMovie.bannerUrl || featuredMovie.posterUrl }}
+                  source={
+                     featuredMovie.bannerUrl || featuredMovie.posterUrl
+                       ? {
+                           uri: featuredMovie.bannerUrl ||
+                             featuredMovie.posterUrl,
+                         }
+                       : undefined
+                   }
                   style={styles.featuredImage}
                   resizeMode="cover"
                 />
@@ -190,6 +322,37 @@ export default function HomeScreen({
                   </TouchableOpacity>
                 </View>
               </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                )}
+
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    gap: 8,
+                    marginTop: 14,
+                  }}
+                >
+                  {featuredMovies.map((movie, index) => (
+                    <TouchableOpacity
+                      key={movie._id || movie.id || movie.slug}
+                      onPress={() => selectBanner(index)}
+                      accessibilityLabel={`Banner ${index + 1}`}
+                      style={{
+                        width: bannerIndex === index ? 24 : 8,
+                        height: 8,
+                        borderRadius: 4,
+                        backgroundColor:
+                          bannerIndex === index
+                            ? '#E50914'
+                            : '#52525B',
+                      }}
+                    />
+                  ))}
+                </View>
+              </View>
             )}
 
             {/* Section: Phim đang chiếu */}
