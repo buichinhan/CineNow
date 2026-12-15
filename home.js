@@ -397,6 +397,72 @@ export default function HomeScreen({
             </ScrollView>
 
 
+            {/* Top 5 phim bán chạy trong 7 ngày */}
+            {!searchQuery.trim() &&
+              (homeData.topSellingMovies || []).length > 0 && (
+              <View style={styles.topSection}>
+
+                <Text style={styles.sectionTitle}>
+                  Top phim bán chạy
+                </Text>
+
+                <Text style={styles.topCaption}>
+                  7 ngày gần nhất • Theo số vé đã bán
+                </Text>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                >
+                  {homeData.topSellingMovies.map((movie, index) => (
+                    <TouchableOpacity
+                      key={movie._id}
+                      style={styles.topCard}
+                      activeOpacity={0.75}
+                      onPress={() => onSelectMovie(movie)}
+                    >
+                      <View style={styles.topArtwork}>
+
+                        <Text style={styles.topRank}>
+                          {String(index + 1).padStart(2, '0')}
+                        </Text>
+
+                        <View style={styles.topPosterBox}>
+
+                          <Text style={styles.topFallback}>
+                            CineNow
+                          </Text>
+
+                          {!!(movie.posterUrl || movie.poster) && (
+                            <Image
+                              source={{
+                                uri: movie.posterUrl || movie.poster
+                              }}
+                              style={styles.topPoster}
+                              resizeMode="cover"
+                            />
+                          )}
+
+                        </View>
+                      </View>
+
+                      <Text
+                        style={styles.topTitle}
+                        numberOfLines={2}
+                      >
+                        {movie.title}
+                      </Text>
+
+                      <Text style={styles.topCaption}>
+                        {movie.ticketsSold} vé
+                      </Text>
+
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </View>
+            )}
+
             {/* Section: Phim sắp chiếu */}
             <View style={styles.sectionHeader}>
               <Text style={styles.sectionTitle}>Phim sắp chiếu</Text>
@@ -491,6 +557,65 @@ export default function HomeScreen({
 }
 
 const styles = StyleSheet.create({
+  topSection: {
+    marginTop: 24,
+    marginBottom: 24,
+  },
+  topCaption: {
+    color: '#A1A1AA',
+    fontSize: 12,
+    marginTop: 5,
+    marginBottom: 8,
+  },
+  topCard: {
+    width: 178,
+    marginRight: 14,
+  },
+  topArtwork: {
+    height: 180,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+  },
+  topRank: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 65,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    fontSize: 48,
+    lineHeight: 180,
+    fontWeight: '900',
+    color: '#E50914',
+    zIndex: 2,
+  },
+  topPosterBox: {
+    marginLeft: 65,
+    width: 113,
+    height: 170,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#242424',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  topPoster: {
+    position: 'absolute',
+    width: '100%',
+    height: '100%',
+  },
+  topFallback: {
+    color: '#AAAAAA',
+    fontWeight: '700',
+  },
+  topTitle: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 14,
+    marginTop: 8,
+  },
+
   container: {
     flex: 1,
     backgroundColor: '#0B0B0B',

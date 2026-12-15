@@ -866,6 +866,90 @@ app.get('/api/home', async (req, res) => {
         movie.status === 'COMING_SOON'
     );
 
+    // Public ranking: aggregate ticket counts only.
+    let topSellingMovies = [];
+
+    if (mongoose.connection.readyState === 1 && nowShowing.length) {
+      try {
+        const end = new Date();
+        const start = new Date(end.getTime() - 7 * 86400000);
+
+        const match = {
+          movieId: { $in: nowShowing.map(movie => movie._id) },
+          paymentStatus: 'paid',
+          status: { $in: ['confirmed', 'cancellation_requested'] },
+          paidAt: { $gte: start, $lte: end },
+          moneyRefundedAt: null,
+          refundPointsAwardedAt: null,
+          cancellationDecision: { $ne: 'approved' },
+        };
+
+        const counts = await Booking.aggregate([
+          { $match: match },
+          {
+            $unionWith: {
+              coll: 'bookings_archive',
+              pipeline: [
+                { $match: match },
+                {
+                  $lookup: {
+                    from: 'bookings',
+                    localField: '_id',
+                    foreignField: '_id',
+                    as: 'activeCopy'
+                  }
+                },
+                { $match: { activeCopy: { $size: 0 } } }
+              ]
+            }
+          },
+          {
+            $group: {
+              _id: '$_id',
+              movieId: { $first: '$movieId' },
+              seats: { $first: '$seats' }
+            }
+          },
+          {
+            $project: {
+              movieId: 1,
+              count: {
+                $cond: [
+                  { $isArray: '$seats' },
+                  { $size: { $setUnion: ['$seats', []] } },
+                  0
+                ]
+              }
+            }
+          },
+          {
+            $group: {
+              _id: '$movieId',
+              ticketsSold: { $sum: '$count' }
+            }
+          },
+          { $match: { ticketsSold: { $gt: 0 } } },
+          { $sort: { ticketsSold: -1, _id: 1 } },
+          { $limit: 5 }
+        ]).option({ maxTimeMS: 5000 });
+
+        const byId = new Map(
+          nowShowing.map(movie => [String(movie._id), movie])
+        );
+
+        topSellingMovies = counts.map(row => ({
+          ...byId.get(String(row._id)),
+          ticketsSold: row.ticketsSold
+        }));
+
+      } catch (rankingError) {
+        console.warn(
+          'Top selling movies unavailable:',
+          rankingError.message
+        );
+      }
+    }
+
     const nearbyCinemas = cinemas.filter(cinema => cinema.status !== 'INACTIVE');
 
     return res.json({
@@ -875,6 +959,7 @@ app.get('/api/home', async (req, res) => {
         nowShowing,
         upcoming,
         nearbyCinemas,
+        topSellingMovies,
       },
     });
   } catch (error) {
