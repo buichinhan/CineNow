@@ -846,13 +846,21 @@ app.get('/api/home', async (req, res) => {
       movies[0] ||
       null;
 
-    const nowShowing = movies.filter(
+    const sortedMovies = [...movies].sort((a, b) => {
+      const dateA = new Date(a.createdAt || 0).getTime();
+      const dateB = new Date(b.createdAt || 0).getTime();
+
+      return dateB - dateA ||
+        String(b._id).localeCompare(String(a._id));
+    });
+
+    const nowShowing = sortedMovies.filter(
       (movie) =>
         movie.status === 'now_showing' ||
         movie.status === 'NOW_SHOWING'
     );
 
-    const upcoming = movies.filter(
+    const upcoming = sortedMovies.filter(
       (movie) =>
         movie.status === 'upcoming' ||
         movie.status === 'COMING_SOON'

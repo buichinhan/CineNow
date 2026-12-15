@@ -200,7 +200,7 @@ router.get('/', async (req, res) => {
       return adminOnly(req, res, async () => {
         try {
           const movies = await Movie.find({})
-            .sort({ rating: -1, releaseDate: -1 });
+            .sort({ createdAt: -1, _id: -1 });
 
           return res.json({
             success: true,
@@ -259,7 +259,7 @@ router.get('/', async (req, res) => {
       query.ageRating = ageRating;
     }
 
-    const movies = await Movie.find(query).sort({ rating: -1, releaseDate: -1 });
+    const movies = await Movie.find(query).sort({ createdAt: -1, _id: -1 });
 
     return res.json({
       success: true,
