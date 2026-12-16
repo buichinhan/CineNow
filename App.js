@@ -1,3 +1,4 @@
+import { CUSTOMER_EMAIL_AUTH_ENABLED } from './utils/customerEmailAuthConfig';
 import { releaseSeatsApi as releaseDynamicSeatsApi } from './api';
 
 let pendingDynamicRelease = null;
@@ -99,9 +100,7 @@ export default function App() {
 }
 
 
-const EMAIL_VERIFICATION_ENABLED =
-    __DEV__ &&
-    process.env.EXPO_PUBLIC_CINENOW_TEST === 'true';
+const EMAIL_VERIFICATION_ENABLED = CUSTOMER_EMAIL_AUTH_ENABLED;
 
 function AppContent() {
   const [currentScreen, setCurrentScreen] = useState('splash');
@@ -267,7 +266,7 @@ if (
     );
   }
 
-  if (currentScreen === 'forgotPassword') {
+  if (CUSTOMER_EMAIL_AUTH_ENABLED && currentScreen === 'forgotPassword') {
     return (
       <ForgotPassword
         onBack={() => setCurrentScreen('login')}
@@ -280,9 +279,7 @@ if (
       <Login
         onRegister={() => setCurrentScreen('register')}
         onLoginSuccess={handleLoginSuccess}
-        onForgotPassword={
-          __DEV__ &&
-          process.env.EXPO_PUBLIC_CINENOW_TEST === 'true'
+        onForgotPassword={CUSTOMER_EMAIL_AUTH_ENABLED
             ? () => setCurrentScreen('forgotPassword')
             : undefined
         }

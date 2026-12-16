@@ -1,3 +1,4 @@
+import { CUSTOMER_EMAIL_AUTH_ENABLED } from './utils/customerEmailAuthConfig';
 import React, { useState, useRef } from 'react';
 import EmailOtpScreen from './components/EmailOtpScreen';
 import {
@@ -18,9 +19,7 @@ import { API_BASE_URL } from './apiConfig';
 
 const API_URL = API_BASE_URL;
 
-const EMAIL_OTP_ENABLED =
-    __DEV__ &&
-    process.env.EXPO_PUBLIC_CINENOW_TEST === 'true';
+const EMAIL_OTP_ENABLED = CUSTOMER_EMAIL_AUTH_ENABLED;
 
 async function registrationOtpRequest(path, body) {
     const controller = new AbortController();

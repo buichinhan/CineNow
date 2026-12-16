@@ -666,6 +666,22 @@ app.use((req, res, next) => {
 
   return next();
 });
+
+/* CUSTOMER_EMAIL_AUTH_GATEWAY */
+if (
+    process.env.CINENOW_PASSWORD_RESET_ENABLED === "true"
+) {
+    const {
+        createCustomerEmailAuthGateway
+    } = require("./services/customerEmailAuthGateway");
+
+    app.use(
+        "/api/auth",
+        createCustomerEmailAuthGateway()
+    );
+}
+/* END_CUSTOMER_EMAIL_AUTH_GATEWAY */
+
 app.use(express.json({
   verify(req, res, buffer) {
     req.rawBody = Buffer.from(buffer);
