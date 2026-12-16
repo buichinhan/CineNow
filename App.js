@@ -69,7 +69,9 @@ import {
 
 import Splash from './splash';
 import Login from './login';
+import ForgotPassword from './forgotPassword';
 import Register from './register';
+import EmailVerificationScreen from './screens/EmailVerificationScreen';
 import HomeScreen from './home';
 import { CinemaDetailScreen } from './components/CinemaInformation';
 import MovieDetailScreen from './movieDetail';
@@ -95,6 +97,11 @@ export default function App() {
     </SafeAreaProvider>
   );
 }
+
+
+const EMAIL_VERIFICATION_ENABLED =
+    __DEV__ &&
+    process.env.EXPO_PUBLIC_CINENOW_TEST === 'true';
 
 function AppContent() {
   const [currentScreen, setCurrentScreen] = useState('splash');
@@ -207,11 +214,78 @@ function AppContent() {
     );
   }
 
+
+if (
+    EMAIL_VERIFICATION_ENABLED &&
+    currentScreen === 'emailVerification' &&
+    user?.email &&
+    token
+  ) {
+    return (
+      <EmailVerificationScreen
+        email={user.email}
+        token={token}
+        onBack={() => {
+          setActiveTab('profile');
+          setCurrentScreen('home');
+        }}
+        onSuccess={result => {
+          setUser(previous =>
+            previous
+              ? {
+                  ...previous,
+                  emailVerifiedAt: result.emailVerifiedAt
+                }
+              : previous
+          );
+
+          setActiveTab('profile');
+          setCurrentScreen('home');
+
+          Alert.alert(
+            'Th\u00e0nh c\u00f4ng',
+            'Email c\u1ee7a b\u1ea1n \u0111\u00e3 \u0111\u01b0\u1ee3c x\u00e1c minh.'
+          );
+        }}
+        onUnauthorized={() => {
+          setUser(null);
+          setToken(null);
+          setSelectedMovie(null);
+          setSelectedBooking(null);
+          setSelectedVoucherForCheckout(null);
+          setLoyaltyHistory([]);
+          setLoyaltyHistoryVisible(false);
+          setActiveTab('home');
+          setCurrentScreen('login');
+
+          Alert.alert(
+            'Phi\u00ean \u0111\u0103ng nh\u1eadp h\u1ebft h\u1ea1n',
+            'Vui l\u00f2ng \u0111\u0103ng nh\u1eadp l\u1ea1i.'
+          );
+        }}
+      />
+    );
+  }
+
+  if (currentScreen === 'forgotPassword') {
+    return (
+      <ForgotPassword
+        onBack={() => setCurrentScreen('login')}
+      />
+    );
+  }
+
   if (currentScreen === 'login') {
     return (
       <Login
         onRegister={() => setCurrentScreen('register')}
         onLoginSuccess={handleLoginSuccess}
+        onForgotPassword={
+          __DEV__ &&
+          process.env.EXPO_PUBLIC_CINENOW_TEST === 'true'
+            ? () => setCurrentScreen('forgotPassword')
+            : undefined
+        }
       />
     );
   }
@@ -447,6 +521,52 @@ function AppContent() {
                 <Text style={styles.profileEmail}>
                   {user?.email || 'user@cinenow.vn'}
                 </Text>
+
+
+{EMAIL_VERIFICATION_ENABLED &&
+                 !!user?.email &&
+                 !!token &&
+                 (!user.role || user.role === 'customer') && (
+                  <View style={{
+                    alignItems: 'center',
+                    marginTop: 10,
+                    marginBottom: 12
+                  }}>
+                    <Text style={{
+                      color: user.emailVerifiedAt
+                        ? '#4ADE80'
+                        : '#EAB308',
+                      fontSize: 13,
+                      fontWeight: '600'
+                    }}>
+                      {user.emailVerifiedAt
+                        ? '\u2713 Email \u0111\u00e3 x\u00e1c minh'
+                        : 'Email ch\u01b0a x\u00e1c minh'}
+                    </Text>
+
+                    {!user.emailVerifiedAt && (
+                      <TouchableOpacity
+                        onPress={() =>
+                          setCurrentScreen('emailVerification')
+                        }
+                        style={{
+                          backgroundColor: '#E50914',
+                          borderRadius: 10,
+                          paddingHorizontal: 22,
+                          paddingVertical: 12,
+                          marginTop: 12
+                        }}
+                      >
+                        <Text style={{
+                          color: '#FFFFFF',
+                          fontWeight: '700'
+                        }}>
+                          {'X\u00e1c minh email'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
 
                 <Text style={styles.profilePhone}>
                   📱 {user?.phone || 'Chưa cập nhật'}

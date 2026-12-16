@@ -130,6 +130,7 @@ async function loadAccount(userId) {
         _id: 1,
         fullName: 1,
         email: 1,
+        emailVerifiedAt: 1,
         phone: 1,
         role: 1,
         isLocked: 1,

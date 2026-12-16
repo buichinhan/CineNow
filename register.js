@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import EmailOtpScreen from './components/EmailOtpScreen';
 import {
   View,
   Text,
@@ -14,7 +15,71 @@ import {
 } from 'react-native';
 import { API_BASE_URL } from './apiConfig';
 
+
 const API_URL = API_BASE_URL;
+
+const EMAIL_OTP_ENABLED =
+    __DEV__ &&
+    process.env.EXPO_PUBLIC_CINENOW_TEST === 'true';
+
+async function registrationOtpRequest(path, body) {
+    const controller = new AbortController();
+
+    const timer = setTimeout(
+        () => controller.abort(),
+        25000
+    );
+
+    try {
+        const response = await fetch(
+            API_URL + '/auth/register/' + path,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(body),
+                signal: controller.signal
+            }
+        );
+
+        const data = await response.json()
+            .catch(() => null);
+
+        if (response.status === 429) {
+            const retryAfter = Number(
+                data?.retryAfter ||
+                response.headers.get('Retry-After') ||
+                60
+            );
+
+            return {
+                ok: false,
+                code: 'RATE_LIMITED',
+                retryAfter:
+                    Number.isFinite(retryAfter) &&
+                    retryAfter > 0
+                        ? Math.min(3600, retryAfter)
+                        : 60
+            };
+        }
+
+        if (!response.ok || data?.ok !== true) {
+            return {
+                ok: false,
+                code: response.status >= 500
+                    ? 'SERVICE_UNAVAILABLE'
+                    : data?.code || 'INVALID_REQUEST'
+            };
+        }
+
+        return data;
+
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 
 export default function Register({ onLogin, onRegisterSuccess }) {
   const [fullName, setFullName] = useState('');
@@ -24,10 +89,95 @@ export default function Register({ onLogin, onRegisterSuccess }) {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
 
-  const handleRegister = async () => {
-  console.log('CineNow: Đã bấm nút ĐĂNG KÝ');
+const [loading, setLoading] = useState(false);
+
+  const [otpSession, setOtpSession] = useState(null);
+
+  const requestBusy = useRef(false);
+  const registrationDraft = useRef(null);
+  const nextRequestAt = useRef(0);
+
+  async function requestRegistrationOtp(draft) {
+    const remaining = Math.ceil(
+      (nextRequestAt.current - Date.now()) / 1000
+    );
+
+    if (remaining > 0) {
+      return {
+        ok: false,
+        code: 'RATE_LIMITED',
+        retryAfter: remaining
+      };
+    }
+
+    const result = await registrationOtpRequest(
+      'request-otp',
+      draft
+    );
+
+    if (
+      result.ok === true &&
+      !/^[a-f0-9]{32}$/.test(result.challengeId || '')
+    ) {
+      return {
+        ok: false,
+        code: 'SERVICE_UNAVAILABLE'
+      };
+    }
+
+    if (
+      result.ok === true ||
+      result.code === 'RATE_LIMITED'
+    ) {
+      const seconds = Number(
+        result.ok
+          ? result.resendAfter || 60
+          : result.retryAfter || 60
+      );
+
+      nextRequestAt.current =
+        Date.now() +
+        (
+          Number.isFinite(seconds) && seconds > 0
+            ? Math.min(3600, seconds)
+            : 60
+        ) * 1000;
+    }
+
+    return result;
+  }
+
+  function finishOtpRegistration() {
+    registrationDraft.current = null;
+
+    setOtpSession(null);
+    setPassword('');
+    setConfirmPassword('');
+
+    Alert.alert(
+      'Th\u00e0nh c\u00f4ng',
+      'T\u1ea1o t\u00e0i kho\u1ea3n CineNow th\u00e0nh c\u00f4ng! B\u1ea1n c\u00f3 th\u1ec3 \u0111\u0103ng nh\u1eadp.',
+      [{
+        text: '\u0110\u0103ng nh\u1eadp',
+        onPress: () => {
+          if (onRegisterSuccess) {
+            onRegisterSuccess();
+          } else {
+            onLogin?.();
+          }
+        }
+      }],
+      { cancelable: false }
+    );
+  }
+
+
+
+const handleRegister = async () => {
+    if (requestBusy.current || loading) return;
+
+
     if (
       !fullName.trim() ||
       !email.trim() ||
@@ -68,9 +218,62 @@ export default function Register({ onLogin, onRegisterSuccess }) {
       return;
     }
 
+
+if (EMAIL_OTP_ENABLED) {
+      requestBusy.current = true;
+      setLoading(true);
+
+      try {
+        const draft = {
+          fullName: fullName.trim(),
+          email: email.trim().toLowerCase(),
+          phone: phone.trim(),
+          password
+        };
+
+        const result = await requestRegistrationOtp(
+          draft
+        );
+
+        if (result.ok !== true) {
+          Alert.alert(
+            'Th\u00f4ng b\u00e1o',
+            result.code === 'RATE_LIMITED'
+              ? 'Vui l\u00f2ng ch\u1edd ' +
+                result.retryAfter +
+                ' gi\u00e2y tr\u01b0\u1edbc khi g\u1eedi l\u1ea1i.'
+              : 'Kh\u00f4ng th\u1ec3 g\u1eedi m\u00e3. Vui l\u00f2ng ki\u1ec3m tra th\u00f4ng tin v\u00e0 th\u1eed l\u1ea1i.'
+          );
+
+          return;
+        }
+
+        registrationDraft.current = draft;
+
+        setOtpSession({
+          email: draft.email,
+          challengeId: result.challengeId,
+          expiresIn: result.expiresIn || 300,
+          resendAfter: result.resendAfter || 60
+        });
+
+      } catch {
+        Alert.alert(
+          'L\u1ed7i k\u1ebft n\u1ed1i',
+          'Kh\u00f4ng th\u1ec3 k\u1ebft n\u1ed1i m\u00e1y ch\u1ee7. Vui l\u00f2ng th\u1eed l\u1ea1i.'
+        );
+      } finally {
+        requestBusy.current = false;
+        setLoading(false);
+      }
+
+      return;
+    }
+
     try {
       setLoading(true);
-console.log('CineNow: Đang gọi API đăng ký:', API_URL);
+
+
       const response = await fetch(`${API_URL}/auth/register`, {
         method: 'POST',
         headers: {
@@ -85,7 +288,7 @@ console.log('CineNow: Đang gọi API đăng ký:', API_URL);
       });
 
       const data = await response.json();
-console.log('CineNow: Phản hồi đăng ký:', response.status, data);
+
       if (!response.ok) {
         Alert.alert(
           'Đăng ký chưa thành công',
@@ -120,6 +323,39 @@ console.log('CineNow: Phản hồi đăng ký:', response.status, data);
       setLoading(false);
     }
   };
+
+
+if (EMAIL_OTP_ENABLED && otpSession) {
+    return (
+      <EmailOtpScreen
+        email={otpSession.email}
+        initialChallengeId={otpSession.challengeId}
+        initialExpiresIn={otpSession.expiresIn}
+        initialResendAfter={otpSession.resendAfter}
+        purpose="REGISTRATION"
+        onVerify={body =>
+          registrationOtpRequest('verify-otp', body)
+        }
+        onResend={() => {
+          if (!registrationDraft.current) {
+            return Promise.resolve({
+              ok: false,
+              code: 'INVALID_REQUEST'
+            });
+          }
+
+          return requestRegistrationOtp(
+            registrationDraft.current
+          );
+        }}
+        onSuccess={finishOtpRegistration}
+        onBack={() => {
+          registrationDraft.current = null;
+          setOtpSession(null);
+        }}
+      />
+    );
+  }
 
   return (
     <KeyboardAvoidingView

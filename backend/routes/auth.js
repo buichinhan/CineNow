@@ -62,6 +62,7 @@ router.post('/register', async (req, res) => {
         id: user._id,
         fullName: user.fullName,
         email: user.email,
+        emailVerifiedAt: user.emailVerifiedAt || null,
         phone: user.phone,
         loyaltyPoints: user.loyaltyPoints,
       },
@@ -128,6 +129,17 @@ router.post('/login', async (req, res) => {
       const currentAccount = await loadAccount(String(user._id));
 
       tokenVersion = assertAccountActive(currentAccount);
+
+      const passwordVersion = user.tokenVersion === undefined
+        ? 0
+        : user.tokenVersion;
+
+      if (passwordVersion !== tokenVersion) {
+        return res.status(401).json({
+          success: false,
+          message: 'Thong tin dang nhap da thay doi. Vui long thu lai.',
+        });
+      }
     } catch (error) {
       const status = [401, 403, 503].includes(error.statusCode)
         ? error.statusCode
@@ -155,6 +167,7 @@ router.post('/login', async (req, res) => {
         id: user._id,
         fullName: user.fullName,
         email: user.email,
+        emailVerifiedAt: user.emailVerifiedAt || null,
         phone: user.phone,
         loyaltyPoints: user.loyaltyPoints,
       },

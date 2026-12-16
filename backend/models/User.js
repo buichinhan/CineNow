@@ -17,6 +17,11 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
+    emailVerifiedAt: {
+      type: Date,
+      default: null,
+    },
+
     phone: {
       type: String,
       required: true,

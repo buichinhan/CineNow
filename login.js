@@ -16,7 +16,7 @@ import { API_BASE_URL } from './apiConfig';
 
 const API_URL = API_BASE_URL;
 
-export default function Login({ onRegister, onLoginSuccess }) {
+export default function Login({ onRegister, onLoginSuccess, onForgotPassword }) {
   const [emailOrPhone, setEmailOrPhone] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -157,12 +157,11 @@ export default function Login({ onRegister, onLoginSuccess }) {
 
         <TouchableOpacity
           style={styles.forgotButton}
-          onPress={() =>
+          onPress={onForgotPassword || (() =>
             Alert.alert(
               'Quên mật khẩu',
               'Tính năng khôi phục mật khẩu sẽ được phát triển sau.',
-            )
-          }
+            ))}
           activeOpacity={0.7}
         >
           <Text style={styles.forgotText}>Quên mật khẩu?</Text>
