@@ -63,6 +63,18 @@ function createCustomerEmailAuthGateway({
             const indexes =
                 await Model.collection.indexes();
 
+            if (Model.modelName === "PasswordReset") {
+                const unsafe = indexes.some(index =>
+                    index.unique === true &&
+                    Object.keys(index.key).length === 1 &&
+                    Object.prototype.hasOwnProperty.call(index.key, "email")
+                );
+
+                if (unsafe) {
+                    throw new Error("EMAIL_AUTH_LEGACY_UNIQUE_EMAIL_INDEX");
+                }
+            }
+
             for (const [keys, options] of
                 Model.schema.indexes()) {
 
