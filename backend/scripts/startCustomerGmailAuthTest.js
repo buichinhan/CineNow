@@ -10,7 +10,10 @@ const DB = "cinenow_password_reset_v1_test";
 const DB_USER = "cinenow_password_reset_test";
 
 const password = process.env.CINENOW_RESET_TEST_PASSWORD;
-const apiKey = process.env.CINENOW_RESET_TEST_RESEND_KEY;
+const gmailClientId = process.env.GMAIL_CLIENT_ID;
+const gmailClientSecret = process.env.GMAIL_CLIENT_SECRET;
+const gmailRefreshToken = process.env.GMAIL_REFRESH_TOKEN;
+const gmailSenderEmail = process.env.GMAIL_SENDER_EMAIL;
 const email = String(
     process.env.CINENOW_RESET_TEST_EMAIL || ""
 ).trim().toLowerCase();
@@ -18,7 +21,10 @@ const email = String(
 const mode = process.env.CINENOW_TEST_MODE;
 
 assert.ok(password, "MISSING_DATABASE_PASSWORD");
-assert.ok(apiKey, "MISSING_RESEND_KEY");
+assert.ok(gmailClientId, "MISSING_GMAIL_CLIENT_ID");
+assert.ok(gmailClientSecret, "MISSING_GMAIL_CLIENT_SECRET");
+assert.ok(gmailRefreshToken, "MISSING_GMAIL_REFRESH_TOKEN");
+assert.ok(gmailSenderEmail, "MISSING_GMAIL_SENDER_EMAIL");
 assert.ok(email.includes("@"), "MISSING_TEST_EMAIL");
 
 assert.ok(
@@ -97,10 +103,23 @@ async function main() {
 
     if (mode === "existing") {
         if (!existing) {
+            let testPhone = null;
+
+            for (let i = 1; i <= 999; i++) {
+                const candidate = "0900000" + String(i).padStart(3, "0");
+
+                if (!(await User.exists({ phone: candidate }))) {
+                    testPhone = candidate;
+                    break;
+                }
+            }
+
+            assert.ok(testPhone, "TEST_PHONE_POOL_EXHAUSTED");
+
             await User.create({
                 fullName: "CineNow Test Customer",
                 email,
-                phone: "0900000001",
+                phone: testPhone,
                 password: await bcrypt.hash(
                     "CineNowTest2026!", 10
                 ),
@@ -154,25 +173,57 @@ async function main() {
             enabled: true,
             secret: crypto.randomBytes(32).toString("hex"),
             jwtSecret: process.env.JWT_SECRET,
-            apiKey,
-            from: "CineNow <onboarding@resend.dev>",
+            gmailClientId,
+            gmailClientSecret,
+            gmailRefreshToken,
+            gmailSenderEmail,
 
             async fetchImpl(url, options) {
+                if (url === "https://oauth2.googleapis.com/token") {
+                    return fetch(url, options);
+                }
+
                 assert.equal(
                     url,
-                    "https://api.resend.com/emails"
+                    "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
                 );
 
                 const message = JSON.parse(options.body);
+                const mime = Buffer.from(
+                    message.raw, "base64url"
+                ).toString("utf8");
+
+                const headers = mime.split(/\r?\n\r?\n/)[0];
+                const recipients = headers.match(/^To:\s*([^\r\n]+)$/gim);
 
                 assert.ok(
-                    Array.isArray(message.to) &&
-                    message.to.length === 1 &&
-                    message.to[0] === email,
+                    recipients && recipients.length === 1,
+                    "INVALID_TEST_RECIPIENT"
+                );
+
+                const recipient = recipients[0]
+                    .replace(/^To:\s*/i, "")
+                    .trim()
+                    .toLowerCase();
+
+                assert.ok(
+                    recipient === email ||
+                    recipient === "<" + email + ">",
                     "TEST_EMAIL_RECIPIENT_BLOCKED"
                 );
 
-                return fetch(url, options);
+                assert.ok(
+                    !/^(Cc|Bcc):/im.test(headers),
+                    "ADDITIONAL_RECIPIENT_BLOCKED"
+                );
+
+                const response = await fetch(url, options);
+
+                console.log(
+                    "GMAIL API STATUS: " + response.status
+                );
+
+                return response;
             }
         })
     );

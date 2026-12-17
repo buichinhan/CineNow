@@ -190,8 +190,10 @@ function createCustomerEmailAuth({
     enabled = false,
     secret,
     jwtSecret,
-    apiKey,
-    from,
+    gmailClientId,
+    gmailClientSecret,
+    gmailRefreshToken,
+    gmailSenderEmail,
     fetchImpl = globalThis.fetch
 } = {}) {
     if (enabled !== true) {
@@ -200,18 +202,13 @@ function createCustomerEmailAuth({
 
     security.requireSecret(secret);
 
-    if (
-        process.env.NODE_ENV === "production" &&
-        /@resend[.]dev/i.test(String(from))
-    ) {
-        throw new Error("PRODUCTION_EMAIL_DOMAIN_REQUIRED");
-    }
-
     const getIdentity = createIdentityReader(jwtSecret);
 
     const email = createVerificationEmailService({
-        apiKey,
-        from,
+        clientId: gmailClientId,
+        clientSecret: gmailClientSecret,
+        refreshToken: gmailRefreshToken,
+        senderEmail: gmailSenderEmail,
         fetchImpl
     });
 

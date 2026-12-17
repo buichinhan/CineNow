@@ -43,18 +43,12 @@ function createCustomerEmailAuthGateway({
         if (
             !env.PASSWORD_RESET_SECRET ||
             !env.JWT_SECRET ||
-            !env.RESEND_API_KEY ||
-            !env.PASSWORD_RESET_FROM
+            !env.GMAIL_CLIENT_ID ||
+            !env.GMAIL_CLIENT_SECRET ||
+            !env.GMAIL_REFRESH_TOKEN ||
+            !env.GMAIL_SENDER_EMAIL
         ) {
             throw new Error("EMAIL_AUTH_CONFIG_MISSING");
-        }
-
-        if (
-            /@resend[.]dev/i.test(
-                env.PASSWORD_RESET_FROM
-            )
-        ) {
-            throw new Error("VERIFIED_SENDER_REQUIRED");
         }
 
         const models = [
@@ -138,8 +132,10 @@ function createCustomerEmailAuthGateway({
             enabled: true,
             secret: env.PASSWORD_RESET_SECRET,
             jwtSecret: env.JWT_SECRET,
-            apiKey: env.RESEND_API_KEY,
-            from: env.PASSWORD_RESET_FROM
+            gmailClientId: env.GMAIL_CLIENT_ID,
+            gmailClientSecret: env.GMAIL_CLIENT_SECRET,
+            gmailRefreshToken: env.GMAIL_REFRESH_TOKEN,
+            gmailSenderEmail: env.GMAIL_SENDER_EMAIL
         });
     }
 

@@ -120,11 +120,6 @@ passwordResetSchema.index(
 );
 
 passwordResetSchema.index(
-    { email: 1 },
-    { unique: true }
-);
-
-passwordResetSchema.index(
     { challengeId: 1 },
     { unique: true }
 );
